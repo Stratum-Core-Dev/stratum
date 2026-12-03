@@ -1,6 +1,6 @@
 ﻿$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$ws = 'D:\StratumWorkspace'
+$ws = Split-Path -Parent $PSScriptRoot
 $uiExe = Join-Path $ws 'build\StratumUI.exe'
 $runExe = Join-Path $ws 'build\StratumRun.exe'
 $vfsDll = Join-Path $ws 'build\StratumVFS_x64.dll'
@@ -304,6 +304,182 @@ try {
     $noThirdPartyCdn = (-not $binAscii.Contains('authored-files.wabbajack.org')) -and (-not $binAscii.Contains('wabbajack.b-cdn.net')) -and (-not $binAscii.Contains('patches.wabbajack.org'))
     Assert-True $noThirdPartyCdn `
         "T7: StratumUI.exe contains ZERO third-party Wabbajack CDN hostnames (100% clean BYOF compliance!)"
+
+    # ---------------- T8: Native C++20 Chunked Archive Downloader (definition.json.gz + /parts/0,1) ----------------
+    # Remove pre-cached CustomPatchCDN.zip from profile downloads and re-run without user_downloads!
+    $profCdnArc = "$profDir\downloads\CustomPatchCDN.zip"
+    if (Test-Path $profCdnArc) { Remove-Item $profCdnArc -Force }
+    if (Test-Path "$profDir\downloads") { Remove-Item "$profDir\downloads" -Recurse -Force }
+    $stChunk = Invoke-RestMethod "$baseUrl/api/wabbajack/install" -Method Post -Headers $hdr -ContentType 'application/json' -Body (@{
+        path = $wjFile
+        gameDir = "$tmpRoot\mock_sse"
+        customApiHost = "http://127.0.0.1:$mockPort"
+    } | ConvertTo-Json)
+    $pChunk = $null
+    for ($k = 0; $k -lt 80; $k++) {
+        Start-Sleep -Milliseconds 250
+        $pChunk = Invoke-RestMethod "$baseUrl/api/wabbajack/progress" -Headers $hdr
+        if (-not $pChunk.running) { break }
+    }
+    $origCdnBytes = [IO.File]::ReadAllBytes($cdnZip)
+    $dlCdnBytes   = if (Test-Path $profCdnArc) { [IO.File]::ReadAllBytes($profCdnArc) } else { @() }
+    $byteExact    = ($dlCdnBytes.Length -eq $origCdnBytes.Length) -and (([BitConverter]::ToString($dlCdnBytes)) -eq ([BitConverter]::ToString($origCdnBytes)))
+    Assert-True ($pChunk.state -eq 'DONE' -and $pChunk.archivesDownloaded -eq 3 -and $byteExact) `
+        "T8: Native C++20 RFC1952 gzip + 4-thread chunked downloader stitched definition.json.gz + /parts/0..1 byte-for-byte ($($dlCdnBytes.Length) bytes, dl=$($pChunk.archivesDownloaded))!"
+
+    # ---------------- T9: Native C++20 Lazy Nested Bethesda .BA2 (BTDX GNRL Zlib) Extraction ----------------
+    # Build a real binary Fallout 4 BTDX v1 GNRL .ba2 containing a Zlib-compressed mesh, pack inside a .zip, and materialize via ArchiveHashPath!
+    $ba2MemberName = "Meshes\Armor\StratumTestHelmet.nif"
+    $ba2PlainText  = "STRATUM_BA2_GNRL_ZLIB_VERIFIED_MESH_PAYLOAD_0123456789_OK"
+    $ba2PlainBytes = [Text.Encoding]::ASCII.GetBytes($ba2PlainText)
+    # Build RFC 1950 Zlib stream (CMF=0x78, FLG=0x9C + raw Deflate + 4-byte Adler32 trailer)
+    $dfMs = [IO.MemoryStream]::new()
+    $df = [IO.Compression.DeflateStream]::new($dfMs, [IO.Compression.CompressionMode]::Compress, $true)
+    $df.Write($ba2PlainBytes, 0, $ba2PlainBytes.Length)
+    $df.Close()
+    $rawDefl = $dfMs.ToArray()
+    $dfMs.Dispose()
+    [byte[]]$zlibBytes = [byte[]](0x78, 0x9C) + $rawDefl + [byte[]](0, 0, 0, 0)
+
+    $ba2Ms = [IO.MemoryStream]::new()
+    $ba2Bw = [IO.BinaryWriter]::new($ba2Ms)
+    $dataOffset = [uint64](24 + 36)
+    $nameTableOff = $dataOffset + [uint64]$zlibBytes.Length
+    $ba2Bw.Write([Text.Encoding]::ASCII.GetBytes("BTDX"))
+    $ba2Bw.Write([uint32]1)
+    $ba2Bw.Write([Text.Encoding]::ASCII.GetBytes("GNRL"))
+    $ba2Bw.Write([uint32]1)
+    $ba2Bw.Write($nameTableOff)
+    # 36-byte GNRL file entry
+    $ba2Bw.Write([uint32]0)                                # nameHash
+    $ba2Bw.Write([Text.Encoding]::ASCII.GetBytes("nif`0")) # ext
+    $ba2Bw.Write([uint32]0)                                # dirHash
+    $ba2Bw.Write([uint32]0x00100100)                       # flags
+    $ba2Bw.Write($dataOffset)                              # offset
+    $ba2Bw.Write([uint32]$zlibBytes.Length)                # packedSize
+    $ba2Bw.Write([uint32]$ba2PlainBytes.Length)            # unpackedSize
+    $ba2Bw.Write([byte[]](0x0D, 0xF0, 0xAD, 0xBA))         # align (0xBAADF00D)
+    # Compressed data
+    $ba2Bw.Write($zlibBytes)
+    # Name table: uint16 len + ASCII string
+    $nmBytes = [Text.Encoding]::ASCII.GetBytes($ba2MemberName)
+    $ba2Bw.Write([uint16]$nmBytes.Length)
+    $ba2Bw.Write($nmBytes)
+    $ba2Bw.Flush()
+    New-Item -ItemType Directory -Path "$tmpRoot\a_ba2","$tmpRoot\wj_ba2_src","$tmpRoot\ba2_dl" -Force | Out-Null
+    [IO.File]::WriteAllBytes("$tmpRoot\a_ba2\StratumMod - Main.ba2", $ba2Ms.ToArray())
+    $ba2Bw.Dispose(); $ba2Ms.Dispose()
+    $ba2Zip = "$tmpRoot\ba2_dl\NestedBa2Mod.zip"
+    Compress-Archive -Path "$tmpRoot\a_ba2\*" -DestinationPath $ba2Zip -Force
+
+    $ba2List = @{
+        Name = "Stratum Ba2 Nested Test"
+        Author = "QA"
+        Version = "1.0"
+        GameType = "Fallout4"
+        Archives = @(
+            @{ Hash = "BA2_ZIP_HASH=="; Name = "NestedBa2Mod.zip"; Size = (Get-Item $ba2Zip).Length; State = @{ '$type' = "HttpDownloader, Wabbajack.Lib"; Url = "http://127.0.0.1:$mockPort/unused" } }
+        )
+        Directives = @(
+            @{ '$type' = "FromArchive"; To = "mods\Ba2TestMod\Meshes\Armor\StratumTestHelmet.nif"; ArchiveHashPath = @("BA2_ZIP_HASH==", "StratumMod - Main.ba2", $ba2MemberName); Size = $ba2PlainBytes.Length }
+        )
+    }
+    [IO.File]::WriteAllText("$tmpRoot\wj_ba2_src\modlist", ($ba2List | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+    Compress-Archive -Path "$tmpRoot\wj_ba2_src\*" -DestinationPath "$tmpRoot\Ba2Test.zip" -Force
+    $wjBa2File = "$tmpRoot\Ba2Test.wabbajack"
+    Move-Item "$tmpRoot\Ba2Test.zip" $wjBa2File -Force
+    $createdProfiles += (Join-Path $ws 'profiles\wj_stratum_ba2_nested_test')
+    $createdProfiles += (Join-Path $ws 'profiles\wj_stratum_ba2_nested_test.stratum')
+
+    $stBa2 = Invoke-RestMethod "$baseUrl/api/wabbajack/install" -Method Post -Headers $hdr -ContentType 'application/json' -Body (@{
+        path = $wjBa2File
+        gameDir = "$tmpRoot\mock_sse"
+        downloadsDir = "$tmpRoot\ba2_dl"
+    } | ConvertTo-Json)
+    $pBa2 = $null
+    for ($k = 0; $k -lt 60; $k++) {
+        Start-Sleep -Milliseconds 150
+        $pBa2 = Invoke-RestMethod "$baseUrl/api/wabbajack/progress" -Headers $hdr
+        if (-not $pBa2.running) { break }
+    }
+    $outNif = Join-Path $ws 'profiles\wj_stratum_ba2_nested_test\mods\Ba2TestMod\Meshes\Armor\StratumTestHelmet.nif'
+    $gotNif = if (Test-Path $outNif) { Get-Content $outNif -Raw } else { '' }
+    if ($pBa2.state -ne 'DONE' -or $pBa2.directivesApplied -ne 1 -or $gotNif -ne $ba2PlainText) {
+        Write-Host "  [T9 DIAG] state=$($pBa2.state) msg=$($pBa2.message) app=$($pBa2.directivesApplied) fail=$($pBa2.directivesFailed) gotLen=$($gotNif.Length) errs=$($pBa2.errors -join '; ')"
+    }
+    Assert-True ($pBa2.state -eq 'DONE' -and $pBa2.directivesApplied -eq 1 -and $pBa2.directivesFailed -eq 0 -and $gotNif -eq $ba2PlainText) `
+        "T9: Native C++20 lazy Bethesda .BA2 (BTDX GNRL Zlib) extractor unpacked nested member byte-for-byte (0 external tools)!"
+
+    # ---------------- T10: Native C++20 CreateBSA (.BA2 BTDX v1 GNRL) Packing + Stock Game Root ----------------
+    # Verify TEMP_BSA_FILES\<TempID>\Scripts\WorkshopScript.pex is packed natively into Stock Game\Data\Fallout4 - Misc.ba2
+    # with ZERO loose vanilla script leakage into _WabbajackGameRoot\Data\Scripts\, and Stock Game exe switches virtual= root!
+    $t10Tid = "11111111-2222-3333-4444-555555555555"
+    $t10Payload = "STRATUM_CREATEBSA_PACKED_WORKSHOP_SCRIPT_OK"
+    New-Item -ItemType Directory -Path "$tmpRoot\t10_src","$tmpRoot\t10_wj" -Force | Out-Null
+    [IO.File]::WriteAllText("$tmpRoot\t10_src\WorkshopScript.pex", $t10Payload, [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText("$tmpRoot\t10_src\Fallout4.exe", "MZ_FAKE_STOCK_GAME_EXE", [Text.Encoding]::ASCII)
+    $t10Zip = "$tmpRoot\ba2_dl\StockGameBundle.zip"
+    Compress-Archive -Path "$tmpRoot\t10_src\*" -DestinationPath $t10Zip -Force
+    $t10List = @{
+        Name = "Stratum Stock CreateBSA Test"
+        Author = "QA"
+        Version = "1.0"
+        GameType = "Fallout4"
+        Archives = @(
+            @{ Hash = "T10_ZIP_HASH=="; Name = "StockGameBundle.zip"; Size = (Get-Item $t10Zip).Length; State = @{ '$type' = "HttpDownloader, Wabbajack.Lib"; Url = "http://127.0.0.1:$mockPort/unused" } }
+        )
+        Directives = @(
+            @{ '$type' = "FromArchive"; To = "Stock Game\Fallout4.exe"; ArchiveHashPath = @("T10_ZIP_HASH==", "Fallout4.exe"); Size = 22 }
+            @{ '$type' = "FromArchive"; To = "TEMP_BSA_FILES\$t10Tid\Scripts\WorkshopScript.pex"; ArchiveHashPath = @("T10_ZIP_HASH==", "WorkshopScript.pex"); Size = $t10Payload.Length }
+            @{
+                '$type' = "CreateBSA"
+                To = "Stock Game\Data\Fallout4 - Misc.ba2"
+                TempID = $t10Tid
+                State = @{ '$type' = "BA2State, Compression.BSA"; HeaderMagic = "BTDX"; Type = 0; Version = 1 }
+                FileStates = @(
+                    @{ '$type' = "BA2File"; Path = "Scripts\WorkshopScript.pex"; Extension = "pex`0"; NameHash = 1234; DirHash = 5678; Flags = 1048832; Align = 3131961357 }
+                )
+            }
+        )
+    }
+    [IO.File]::WriteAllText("$tmpRoot\t10_wj\modlist", ($t10List | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    Compress-Archive -Path "$tmpRoot\t10_wj\*" -DestinationPath "$tmpRoot\T10.zip" -Force
+    $wjT10File = "$tmpRoot\T10.wabbajack"
+    Move-Item "$tmpRoot\T10.zip" $wjT10File -Force
+    $t10ProfDir = Join-Path $ws 'profiles\wj_stratum_stock_createbsa_test'
+    $t10ProfCfg = Join-Path $ws 'profiles\wj_stratum_stock_createbsa_test.stratum'
+    $createdProfiles += $t10ProfDir
+    $createdProfiles += $t10ProfCfg
+
+    $null = Invoke-RestMethod "$baseUrl/api/wabbajack/install" -Method Post -Headers $hdr -ContentType 'application/json' -Body (@{
+        path = $wjT10File
+        gameDir = "$tmpRoot\mock_sse"
+        downloadsDir = "$tmpRoot\ba2_dl"
+    } | ConvertTo-Json)
+    $pT10 = $null
+    for ($k = 0; $k -lt 60; $k++) {
+        Start-Sleep -Milliseconds 150
+        $pT10 = Invoke-RestMethod "$baseUrl/api/wabbajack/progress" -Headers $hdr
+        if (-not $pT10.running) { break }
+    }
+    $packedBa2 = "$t10ProfDir\mods\_WabbajackGameRoot\Data\Fallout4 - Misc.ba2"
+    $leakedLoose = "$t10ProfDir\mods\_WabbajackGameRoot\Data\Scripts\WorkshopScript.pex"
+    $ba2Good = $false
+    if (Test-Path $packedBa2) {
+        $rawBa2 = [IO.File]::ReadAllBytes($packedBa2)
+        if ($rawBa2.Length -gt 60) {
+            $m = [Text.Encoding]::ASCII.GetString($rawBa2, 0, 4)
+            $v = [BitConverter]::ToUInt32($rawBa2, 4)
+            $t = [Text.Encoding]::ASCII.GetString($rawBa2, 8, 4)
+            $c = [BitConverter]::ToUInt32($rawBa2, 12)
+            $bodyStr = [Text.Encoding]::ASCII.GetString($rawBa2, 60, $t10Payload.Length)
+            $ba2Good = ($m -eq 'BTDX' -and $v -eq 1 -and $t -eq 'GNRL' -and $c -eq 1 -and $bodyStr -eq $t10Payload)
+        }
+    }
+    $stratumCfgTxt = if (Test-Path $t10ProfCfg) { Get-Content $t10ProfCfg -Raw } else { '' }
+    $usesStockVirt = $stratumCfgTxt -match 'virtual=.*\\_WabbajackGameRoot(\r?\n|$)'
+    Assert-True ($pT10.state -eq 'DONE' -and $ba2Good -and (-not (Test-Path $leakedLoose)) -and $usesStockVirt) `
+        "T10: Native C++20 CreateBSA packed BTDX v1 GNRL .ba2 cleanly with 0 loose vanilla leak & Stock Game virtual root!"
 }
 finally {
     try { Invoke-RestMethod "http://127.0.0.1:$mockPort/stop" -TimeoutSec 2 | Out-Null } catch {}

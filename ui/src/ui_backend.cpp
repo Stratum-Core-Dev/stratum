@@ -8,6 +8,7 @@
 #include "../../core/engines/engine_adapter.h"
 #include "../../core/engines/runtime_guard.h"
 #include "../../core/engines/engine_doctor.h"
+#include "../../core/engines/turbo_archive.h"
 #include "../../core/engines/migrator.h"
 #include "../../core/config/config_overlay.h"
 #include "../../core/nexus/nexus_client.h"
@@ -16,6 +17,7 @@
 #include "../../core/nexus/translation_engine.h"
 #include "../../core/nexus/string_forwarder.h"
 #include "../../core/system/hw_monitor.h"
+#include "../../core/system/storage_perf.h"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -182,6 +184,23 @@ static std::string ComputeProfileLaunchStamp(const ProfileInfo& pi) {
 }
 
 TelemetryState g_tel;
+
+struct TurboPackJobState {
+    std::mutex mu;
+    std::atomic<bool> cancel{false};
+    bool running = false;
+    std::string profileId;
+    uint32_t done = 0;
+    uint32_t total = 0;
+    std::string phase = "idle";
+    bool lastOk = false;
+    std::string lastError;
+    uint32_t lastPackedFiles = 0;
+    uint32_t lastArchivesCreated = 0;
+    uint64_t lastBytesWritten = 0;
+    double lastElapsedSec = 0.0;
+};
+TurboPackJobState g_turboJob;
 
 struct NexusJobState {
     std::mutex mu;
@@ -4263,7 +4282,9 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                             hasFile(pi.gameDir + L"\\rune.ini") ||
                             hasFile(pi.gameDir + L"\\flt.ini");
             std::wstring gdLow = ToLowerW(pi.gameDir);
-            bool inSteamLibrary = (gdLow.find(L"\\steamapps\\common\\") != std::wstring::npos);
+            bool inSteamLibrary = (gdLow.find(L"\\steamapps\\common\\") != std::wstring::npos) ||
+                                  (gdLow.find(L"\\_wabbajackgameroot") != std::wstring::npos) ||
+                                  (gdLow.find(L"\\stock game") != std::wstring::npos);
             bool isRealSteam = (appId > 0) && !hasNoDvd && inSteamLibrary && hasFile(pi.gameDir + L"\\steam_api64.dll");
             if (isRealSteam) {
                 steamAppIdFlag = L" --steam-appid " + std::to_wstring(appId);
@@ -7604,19 +7625,38 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             return;
         }
         std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        std::string customDestU8 = jb.get("destDir") ? TrimA(jb.get("destDir")->asString()) : "";
         ProfileInfo pi;
-        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+        bool hasProf = !pid.empty() && FindExactProfileById(workspaceRoot_, pid, pi);
+
+        StratumSettings cfg = LoadOrInitSettings(workspaceRoot_);
+        BrowserSessionRequest req;
+        req.language   = jb.get("language") ? jb.get("language")->asString() : cfg.language;
+        req.startIndex = jb.get("startIndex") ? static_cast<int>(jb.get("startIndex")->asUint64(0)) : 0;
+
+        if (!customDestU8.empty()) {
+            // Safe custom destination directory (e.g. Wabbajack profile\downloads or user's downloads folder)
+            std::string lowD = customDestU8;
+            for (char& c : lowD) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            bool badPath = customDestU8.size() < 4 || customDestU8[1] != ':' ||
+                           customDestU8.find("..") != std::string::npos ||
+                           lowD.find("\\windows\\") != std::string::npos ||
+                           lowD.find("\\system32") != std::string::npos;
+            if (badPath) {
+                SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"invalid_dest_dir\"}");
+                closesocket(s);
+                return;
+            }
+            req.profileId = !pid.empty() ? pid : "wabbajack";
+            req.destDir   = Utf8ToWide(customDestU8);
+        } else if (hasProf) {
+            req.profileId = pi.id;
+            req.destDir   = pi.profileDir + L"\\manual_mods";
+        } else {
             SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
             closesocket(s);
             return;
         }
-
-        StratumSettings cfg = LoadOrInitSettings(workspaceRoot_);
-        BrowserSessionRequest req;
-        req.profileId  = pi.id;
-        req.language   = jb.get("language") ? jb.get("language")->asString() : cfg.language;
-        req.destDir    = pi.profileDir + L"\\manual_mods";
-        req.startIndex = jb.get("startIndex") ? static_cast<int>(jb.get("startIndex")->asUint64(0)) : 0;
         EnsureDirectoriesW(req.destDir);
 
         auto isSafeBrowserUrl = [](const std::string& u) -> bool {
@@ -8456,8 +8496,22 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 sampleArchs.push_back(std::move(ao));
             }
         }
-        resp["localReused"] = localReused;
-        resp["archives"]    = std::move(sampleArchs);
+        resp["localReused"]      = localReused;
+        resp["downloadsDestDir"] = WideToUtf8(info.downloadsDestDir);
+        resp["archives"]         = std::move(sampleArchs);
+        JsonValue::Array manItemsArr;
+        for (const auto& mi : info.manualItems) {
+            JsonValue::Object mo;
+            mo["name"]       = mi.name;
+            mo["fileName"]   = mi.fileName;
+            mo["url"]        = mi.url;
+            mo["prompt"]     = mi.prompt;
+            mo["sourceType"] = mi.sourceType;
+            mo["sizeBytes"]  = mi.sizeBytes;
+            mo["downloaded"] = mi.downloaded;
+            manItemsArr.push_back(std::move(mo));
+        }
+        resp["manualItems"] = std::move(manItemsArr);
         JsonValue::Object dirsObj;
         dirsObj["total"]              = static_cast<uint64_t>(info.directives.total);
         dirsObj["fromArchive"]        = static_cast<uint64_t>(info.directives.fromArchive);
@@ -8545,6 +8599,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["modlistName"]          = p.modlistName;
         resp["engineId"]             = p.engineId;
         resp["profileId"]            = p.profileId;
+        resp["downloadsDestDir"]     = p.downloadsDestDir;
         resp["currentItem"]          = p.currentItem;
         resp["currentIndex"]         = static_cast<uint64_t>(p.currentIndex);
         resp["totalItems"]           = static_cast<uint64_t>(p.totalItems);
@@ -8557,10 +8612,22 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["layersMounted"]        = static_cast<uint64_t>(p.layersMounted);
         resp["totalDownloadedBytes"] = p.totalDownloadedBytes;
         resp["message"]              = p.message;
-        JsonValue::Array manArr, errArr;
+        JsonValue::Array manArr, manItemsArr, errArr;
         for (const auto& m : p.manualMissing) manArr.push_back(m);
+        for (const auto& mi : p.manualItems) {
+            JsonValue::Object mo;
+            mo["name"]       = mi.name;
+            mo["fileName"]   = mi.fileName;
+            mo["url"]        = mi.url;
+            mo["prompt"]     = mi.prompt;
+            mo["sourceType"] = mi.sourceType;
+            mo["sizeBytes"]  = mi.sizeBytes;
+            mo["downloaded"] = mi.downloaded;
+            manItemsArr.push_back(std::move(mo));
+        }
         for (const auto& e : p.errors)        errArr.push_back(e);
         resp["manualMissing"] = std::move(manArr);
+        resp["manualItems"]   = std::move(manItemsArr);
         resp["errors"]        = std::move(errArr);
         SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
         closesocket(s);
@@ -9133,6 +9200,53 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         return o;
     };
 
+    auto turboStatusToJson = [](const stratum::engines::TurboArchiveStatus& ts) -> JsonValue::Object {
+        JsonValue::Object o;
+        o["ok"]              = ts.ok;
+        o["applicable"]      = ts.applicable;
+        o["active"]          = ts.active;
+        o["stale"]           = ts.stale;
+        o["includeTextures"] = ts.includeTextures;
+        o["engineId"]        = ts.engineId;
+        o["archiveFormat"]   = ts.archiveFormat;
+        o["packedFiles"]     = static_cast<uint64_t>(ts.packedFiles);
+        o["archivesCreated"] = static_cast<uint64_t>(ts.archivesCreated);
+        o["packedBytes"]     = static_cast<uint64_t>(ts.packedBytes);
+        o["looseMainFiles"]  = static_cast<uint64_t>(ts.looseMainFiles);
+        o["looseMainBytes"]  = static_cast<uint64_t>(ts.looseMainBytes);
+        o["looseTexFiles"]   = static_cast<uint64_t>(ts.looseTexFiles);
+        o["looseTexBytes"]   = static_cast<uint64_t>(ts.looseTexBytes);
+        o["freeDiskBytes"]   = static_cast<uint64_t>(ts.freeDiskBytes);
+        return o;
+    };
+
+    auto storagePerfToJson = [](const stratum::system::StoragePerfInfo& sp) -> JsonValue::Object {
+        JsonValue::Object o;
+        o["ok"]               = sp.ok;
+        o["osMajor"]          = static_cast<uint64_t>(sp.osMajor);
+        o["osMinor"]          = static_cast<uint64_t>(sp.osMinor);
+        o["osBuild"]          = static_cast<uint64_t>(sp.osBuild);
+        o["supportsDevDrive"] = sp.supportsDevDrive;
+        o["targetRoot"]       = sp.targetRoot;
+        o["fileSystem"]       = sp.fileSystem;
+        o["volumeLabel"]      = sp.volumeLabel;
+        o["isReFs"]           = sp.isReFs;
+        o["isDevDrive"]       = sp.isDevDrive;
+        o["freeBytes"]        = static_cast<uint64_t>(sp.freeBytes);
+        o["totalBytes"]       = static_cast<uint64_t>(sp.totalBytes);
+        JsonValue::Array devs;
+        for (const auto& d : sp.availableDevDrives) {
+            JsonValue::Object co;
+            co["rootPath"]   = d.rootPath;
+            co["label"]      = d.label;
+            co["freeBytes"]  = static_cast<uint64_t>(d.freeBytes);
+            co["totalBytes"] = static_cast<uint64_t>(d.totalBytes);
+            devs.push_back(std::move(co));
+        }
+        o["availableDevDrives"] = std::move(devs);
+        return o;
+    };
+
     if (path == "/api/doctor/limits" && method == "GET") {
         std::string pid = query["profileId"];
         if (pid.empty()) pid = query["profile"];
@@ -9145,9 +9259,190 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             return;
         }
         auto lim = stratum::engines::InspectEngineLimits(pi.profileDir, pi.profilePath, pi.dataDir, pi.engineId);
+        auto tSt = stratum::engines::InspectTurboArchiveStatus(pi.profileDir, pi.profilePath, pi.dataDir, pi.engineId, false);
+        auto sPf = stratum::system::InspectStoragePerf(!pi.profileDir.empty() ? pi.profileDir : workspaceRoot_);
         auto resp = engineLimitsToJson(lim);
+        resp["profileId"]    = pi.id;
+        resp["turboArchive"] = JsonValue(turboStatusToJson(tSt));
+        resp["storagePerf"]  = JsonValue(storagePerfToJson(sPf));
+        {
+            std::lock_guard<std::mutex> lk(g_turboJob.mu);
+            JsonValue::Object tj;
+            tj["running"]   = g_turboJob.running && g_turboJob.profileId == pi.id;
+            tj["anyRunning"]= g_turboJob.running;
+            tj["done"]      = static_cast<uint64_t>(g_turboJob.done);
+            tj["total"]     = static_cast<uint64_t>(g_turboJob.total);
+            tj["phase"]     = g_turboJob.phase;
+            tj["lastError"] = g_turboJob.lastError;
+            resp["turboJob"] = std::move(tj);
+        }
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/profile/turbo-pack" && method == "GET") {
+        std::string pid = query["profileId"];
+        bool doScan = (query["scan"] == "1" || query["scan"] == "true");
+        ProfileInfo pi;
+        bool found = !pid.empty() ? FindExactProfileById(workspaceRoot_, pid, pi)
+                                  : FindProfileById(workspaceRoot_, "", pi);
+        if (!found) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
+            closesocket(s);
+            return;
+        }
+        auto tSt = stratum::engines::InspectTurboArchiveStatus(pi.profileDir, pi.profilePath, pi.dataDir, pi.engineId, doScan);
+        auto resp = turboStatusToJson(tSt);
+        resp["profileId"] = pi.id;
+        {
+            std::lock_guard<std::mutex> lk(g_turboJob.mu);
+            resp["running"]            = g_turboJob.running && g_turboJob.profileId == pi.id;
+            resp["anyRunning"]         = g_turboJob.running;
+            resp["done"]               = static_cast<uint64_t>(g_turboJob.done);
+            resp["total"]              = static_cast<uint64_t>(g_turboJob.total);
+            resp["phase"]              = g_turboJob.phase;
+            resp["lastOk"]             = g_turboJob.lastOk;
+            resp["lastError"]          = g_turboJob.lastError;
+            resp["lastPackedFiles"]    = static_cast<uint64_t>(g_turboJob.lastPackedFiles);
+            resp["lastArchivesCreated"]= static_cast<uint64_t>(g_turboJob.lastArchivesCreated);
+            resp["lastBytesWritten"]   = static_cast<uint64_t>(g_turboJob.lastBytesWritten);
+            resp["lastElapsedSec"]     = static_cast<uint64_t>(g_turboJob.lastElapsedSec + 0.5);
+        }
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/profile/turbo-pack/build" && method == "POST") {
+        JsonValue jb; std::string err;
+        ParseJson(body, jb, err);
+        std::string pid = (jb.isObject() && jb.get("profileId")) ? jb.get("profileId")->asString() : "";
+        bool includeTex = (jb.isObject() && jb.get("includeTextures") && jb.get("includeTextures")->isBool())
+                            ? jb.get("includeTextures")->asBool() : false;
+        ProfileInfo pi;
+        bool found = !pid.empty() ? FindExactProfileById(workspaceRoot_, pid, pi)
+                                  : FindProfileById(workspaceRoot_, "", pi);
+        if (!found) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
+            closesocket(s);
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_tel.mu);
+            if (g_tel.launchActive && g_tel.activeProfileId == pi.id) {
+                SendHttpResponse(s, 409, "application/json", "{\"ok\":false,\"error\":\"profile_running\"}");
+                closesocket(s);
+                return;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_turboJob.mu);
+            if (g_turboJob.running) {
+                SendHttpResponse(s, 409, "application/json", "{\"ok\":false,\"error\":\"turbo_pack_already_running\"}");
+                closesocket(s);
+                return;
+            }
+            g_turboJob.cancel.store(false, std::memory_order_release);
+            g_turboJob.running = true;
+            g_turboJob.profileId = pi.id;
+            g_turboJob.done = 0;
+            g_turboJob.total = 0;
+            g_turboJob.phase = "scanning";
+            g_turboJob.lastOk = false;
+            g_turboJob.lastError.clear();
+        }
+        std::thread([pi, includeTex]() {
+            stratum::engines::TurboArchiveBuildOptions opts;
+            opts.includeTextures = includeTex;
+            auto r = stratum::engines::BuildTurboArchivePack(
+                pi.profileDir, pi.profilePath, pi.dataDir, pi.engineId, opts,
+                [](uint32_t d, uint32_t tot, const std::string& ph) {
+                    std::lock_guard<std::mutex> lk(g_turboJob.mu);
+                    g_turboJob.done = d;
+                    g_turboJob.total = tot;
+                    g_turboJob.phase = ph;
+                },
+                &g_turboJob.cancel);
+            {
+                std::lock_guard<std::mutex> lk(g_tel.mu);
+                g_tel.scanCache.erase(pi.id);
+                g_tel.launchDoctorStamp.erase(pi.id);
+            }
+            std::lock_guard<std::mutex> lk(g_turboJob.mu);
+            g_turboJob.running = false;
+            g_turboJob.lastOk = r.ok;
+            g_turboJob.lastError = r.error;
+            g_turboJob.lastPackedFiles = r.packedFiles;
+            g_turboJob.lastArchivesCreated = r.archivesCreated;
+            g_turboJob.lastBytesWritten = r.totalBytesWritten;
+            g_turboJob.lastElapsedSec = r.elapsedSec;
+            g_turboJob.phase = r.ok ? "done" : "error";
+        }).detach();
+
+        JsonValue::Object resp;
+        resp["ok"] = true;
+        resp["started"] = true;
         resp["profileId"] = pi.id;
         SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/profile/turbo-pack/clear" && method == "POST") {
+        JsonValue jb; std::string err;
+        ParseJson(body, jb, err);
+        std::string pid = (jb.isObject() && jb.get("profileId")) ? jb.get("profileId")->asString() : "";
+        ProfileInfo pi;
+        bool found = !pid.empty() ? FindExactProfileById(workspaceRoot_, pid, pi)
+                                  : FindProfileById(workspaceRoot_, "", pi);
+        if (!found) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
+            closesocket(s);
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_turboJob.mu);
+            if (g_turboJob.running && g_turboJob.profileId == pi.id) {
+                g_turboJob.cancel.store(true, std::memory_order_release);
+                SendHttpResponse(s, 409, "application/json", "{\"ok\":false,\"error\":\"cancelling_active_build\"}");
+                closesocket(s);
+                return;
+            }
+        }
+        bool cleared = stratum::engines::ClearTurboArchivePack(pi.profileDir, pi.profilePath, pi.dataDir);
+        {
+            std::lock_guard<std::mutex> lk(g_tel.mu);
+            g_tel.scanCache.erase(pi.id);
+            g_tel.launchDoctorStamp.erase(pi.id);
+        }
+        auto tSt = stratum::engines::InspectTurboArchiveStatus(pi.profileDir, pi.profilePath, pi.dataDir, pi.engineId, false);
+        JsonValue::Object resp;
+        resp["ok"] = cleared;
+        resp["turboArchive"] = JsonValue(turboStatusToJson(tSt));
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/system/storage-perf" && method == "GET") {
+        std::string pid = query["profileId"];
+        std::wstring target = workspaceRoot_;
+        if (!pid.empty()) {
+            ProfileInfo pi;
+            if (FindExactProfileById(workspaceRoot_, pid, pi) && !pi.profileDir.empty()) {
+                target = pi.profileDir;
+            }
+        }
+        auto sPf = stratum::system::InspectStoragePerf(target);
+        SendHttpResponse(s, 200, "application/json", SerializeJson(storagePerfToJson(sPf), 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/system/open-devdrive-settings" && method == "POST") {
+        ShellExecuteW(nullptr, L"open", L"ms-settings:disksandvolumes", nullptr, nullptr, SW_SHOWNORMAL);
+        SendHttpResponse(s, 200, "application/json", "{\"ok\":true}");
         closesocket(s);
         return;
     }

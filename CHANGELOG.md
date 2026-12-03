@@ -4,6 +4,24 @@
 
 ---
 
+## [1.2.19] — 2026-12-03 (Нативный упаковщик CreateBSA → BA2, неразрушающий Turbo Archive Compiler, диагностика Windows 11 Dev Drive, полный RAM-индекс Base-Dir и GitHub Actions CI)
+
+### Нативный BYOF `.wabbajack`: Stock Game, Root Builder и C++20 `CreateBSA → BTDX v1`
+- **Нативная упаковка `CreateBSA` → `BTDX v1` (`GNRL` + `DX10`) в `wabbajack_importer.cpp`:** при установке Stock Game сборок `.wabbajack` ванильные игровые ассеты теперь упаковываются в нативные `.ba2`-архивы напрямую в C++20 (0 утечки десятков тысяч loose-файлов поверх модовых `.ba2` и устранение бесконечной загрузки Новой игры).
+- **Авто-определение Stock Game, `selected_profile` из `ModOrganizer.ini` и слои MO2 Root Builder:** точный приоритет модов по `modlist.txt`, сохранность оригинального `plugins.wabbajack_orig.txt`, защита курируемых сборок в `collection_autopilot.cpp` и передача `--steam-appid` / `-forcesteamloader` для Stock Game.
+- **4-поточный загрузчик CDN, ленивая распаковка `.BA2`/`.BSA` и встроенный браузер загрузок (`download_browser.cpp`)** с локализацией на все 8 языков.
+
+### Ускорение без единого исключения антивируса (Zero-AV-Exclusion Architecture)
+- **Неразрушающий Turbo Archive Compiler (`core/engines/turbo_archive.cpp`):** компилирует выигрывающие loose-ассеты (`.nif`, `.bgsm`, `.bgem`, `.hkx`, `.tri`, `.pex`, `.wav`, `.fuz`, `.xwm` и опционально `.dds`) в нативные `BA2 (BTDX v1)` для Fallout 4 и `BSA (v105)` для Skyrim SE с 56-байтным `ESP-FE` в самом низу `plugins.txt` и мгновенным откатом в 1 клик (папка `mods\` не изменяется ни на байт!).
+- **Официальная диагностика Windows 11 Dev Drive (`core/system/storage_perf.cpp`):** zero-privilege детектор томов ReFS с флагом `PERSISTENT_VOLUME_STATE_DEV_VOLUME` (асинхронный Performance Mode Защитника Windows при 100% активной защите, без исключений!) для всех 14 движков прямо в Engine Doctor.
+- **Полный RAM-индекс базовой `Data\` + Zero-Copy SHM `hide_file=` в `StratumVFS_x64.dll` и `StratumRun.exe`:** отсекает сотни тысяч промахов `NtCreateFile`/`NtQueryAttributesFile` без обращений к NTFS и поддерживает 150k+ скрытых loose-путей с нулевой задержкой старта.
+
+### Надёжность, тестирование и зрелый Open-Source
+- **Новые тесты `T14` (8-поточный стресс-тест гонок VFS) и `T15` (фаззер NT-путей, расширенные пути `\\?\` > 300 символов, Unicode CJK/кириллица, коллизии whiteout)** + новая линейка `Run-TurboAndStorageTests.ps1` (`94/94` автоматических проверок).
+- **GitHub Actions CI (`.github/workflows/ci-build.yml`)** с Debug/Release проверкой, прогоном всех 4 тест-сьютов, `SHA256SUMS.txt` и готовностью к подписи **SignPath.io**, а также `SECURITY.md`, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`, `CODE_SIGNING_POLICY.md`, `docs/BENCHMARKS.md` и шаблоны Issues.
+
+---
+
 ## [1.2.18] — 2026-12-03 (Синхронизация открытого исходного кода GNU AGPLv3, универсальный мигратор MO2/Vortex без привязки к именам сборок и быстрые ссылки GitHub / Support в Настройках)
 
 ### Чистая open-source архитектура (GNU AGPLv3) и универсальный импорт

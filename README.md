@@ -9,7 +9,7 @@
   <a href="#russian--описание-на-русском"><strong>Русская версия</strong></a>
 </p>
 
-> **Active Beta (`v1.2.18-beta`):** STRATUM is in **active beta development** — we are continuously testing it across real games, improving performance, and expanding engine support. Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
+> **Active Beta (`v1.2.19-beta`):** STRATUM is in **active beta development** — we are continuously testing it across real games, improving performance, and expanding engine support. Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
 
 ---
 
@@ -32,7 +32,7 @@ We believe in **radical honesty** about what has already been live-tested in rea
 | Status | Game | Game Engine | What Was Actually Verified |
 |---|---|---|---|
 | **✅ Live-Verified** | **The Elder Scrolls V: Skyrim Special Edition** (`1.5.970` + `SKSE64` + ENB) | Creation Engine | **Real gameplay:** `4,007` active mod layers, `1,071` plugins, `214,078` virtual files (`295 GB`), stable `60 FPS`, all isolated INIs + `plugins.txt` redirected (`[DOCS_HIT]`), borderless + High DPI lock verified. |
-| **✅ Live-Verified** | **Fallout 4** (`1.10.163.0` + `F4SE 0.6.23` + ENB / DLSS) | Creation Engine | **Real gameplay:** `300+` mods, `44` virtual F4SE DLL plugins, `48,618` virtual files, isolated `.fos`/`.f4se` saves, Cyrillic `OneDrive\Документы` support, async borderless lock & `HighFPSPhysicsFix.ini` sync, `[DOCS_HIT]` verified. |
+| **✅ Live-Verified** | **Fallout 4** (`1.10.163.0` + `F4SE 0.6.23` + ENB / DLSS) | Creation Engine | **Real gameplay:** `1,276` active mod layers (+ Root Builder), `1,032` plugins, `161` virtual F4SE DLL plugins, `162,602` virtual files (`318 GB`), native `CreateBSA -> BTDX v1` Stock Game packing, isolated `.fos`/`.f4se` saves, Cyrillic `OneDrive\Документы` support, `[DOCS_HIT]` verified. |
 | **✅ Live-Verified** | **Cyberpunk 2077** (`RED4ext` / `archive\pc\mod` / `r6`) | REDengine 4 | **Real gameplay:** large Nexus collection mounted directly over Game Root (`0 B` written to game folder), `RED4ext` DLL loading, `.archive` priority & conflict scan, `modlist.txt`, isolated `UserSettings.json` config seeding (skipping `ManualSave-*`). |
 | **✅ Live-Verified** | **Mount & Blade II: Bannerlord** (`BLSE`) | TaleWorlds Engine | **Real launch:** `2,679` virtual files in `StratumVFS_x64.dll`, `SubModule.xml` DAG load order, `LauncherData.xml`, `.NET CLR` DLL auto-unblock, multi-process child VFS inheritance. |
 | **🧪 Adapter & Config Tested** | **Baldur's Gate 3** (`modsettings.lsx`), **The Witcher 3** (`user.settings`), **S.T.A.L.K.E.R. 2** (`GameUserSettings.ini`), **Starfield** (`SFSE`) | Divinity Engine 4 / REDengine 3 / Unreal Engine 5 / Creation Engine 2 | Automated Steam VDF discovery, profile creation, load-order round-trip (`modsettings.lsx`, `plugins.txt`), and isolated config seeding (skipping saves/crashes). *Live gameplay testers welcome!* |
@@ -40,17 +40,13 @@ We believe in **radical honesty** about what has already been live-tested in rea
 
 ---
 
-## Real-World Stress Benchmark (Skyrim SE — 4,007 Mods / 214,078 Files / 295 GB)
+## Real-World Benchmarks & Methodology
 
-Measured live with a stopwatch on the same Windows 11 PC running **The Elder Scrolls V: Skyrim Special Edition** (`1.5.970` + `SKSE64` + ENB) with **4,007 active mods, 1,071 plugins, and 214,078 virtual files (295 GB)** mounted Zero-Copy:
+Full hardware specifications, measurement methodology, cold vs warm cache / antivirus analysis, and reproducible synthetic benchmark instructions (`tests/Run-StratumTests.ps1`) are documented in **[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)**.
 
-| Startup Stage | Mod Organizer 2 (USVFS) | **STRATUM `v1.2.17` (Turbo VFS v2)** | Result |
-|---|---|---|---|
-| **Press Start → Game Window** | `20.44 s` | **`10.66 s`** | **1.92× faster (`−9.78 s`)** |
-| **Press Start → Shaders / Splash** | `46.05 s` | **`34.52 s`** | **`−11.53 s` (−25%)** |
-| **Press Start → Main Menu (1,071 plugins)** | `1:13.36` *(1st run `1:17.39`)* | **`0:59.04`** *(1st run `1:02.75`)* | **`14.3 – 18.3 s` faster** |
-| **Indexing 4,007 layers / 214,078 files** | On startup + USVFS | **`510.4 ms`** (12-thread SHM v2) | **Zero-Copy (`0 MB` duplicated)** |
-| **Repeated `Data\*.esp` directory scan** | — | **`1.54 ms`** (`g_roDirCache`) | **156× faster than cold walk** |
+Summary from live tests on Windows 11 (`Ryzen 5 7500F` / `RTX 4070` / `32 GB RAM` / `NVMe`, `2026-12-03`):
+- **Skyrim SE (`4,007` mods / `1,071` plugins / `214,078` files / `295 GB`, warm cache):** `510 ms` SHM v2 indexing, `10.66 s` to game window (vs `20.44 s` MO2 USVFS), **`0:59.04`** to Main Menu (`1:02.75` 1st run vs `1:13.36` / `1:17.39` MO2 USVFS).
+- **Fallout 4 (`1,276` mods / `1,032` plugins / `161` F4SE DLLs / `162,602` files / `318 GB`):** `StratumVFS_x64.dll` overhead (`vfsLogicMs`) measured at **`0.84–0.94 s`** across `231,181` intercepted NT syscalls (`112,237` resolved in RAM via zero-syscall negative cache); **`1:01`** total launch without synchronous loose-file AV scanning (`2:25` under cold synchronous NTFS scanning — addressed cleanly without AV exclusions via **Turbo Archive Compiler** & **Windows 11 Dev Drive**).
 
 ---
 
@@ -70,8 +66,9 @@ Measured live with a stopwatch on the same Windows 11 PC running **The Elder Scr
 - **Universal Isolated Profile & Config Seeding:** copies existing user display/graphics/controls configs (`.ini`, `.json`, `.settings`, `.lsx`, `.cfg`, `.toml`) into isolated per-profile folders across all supported engines while skipping saves, caches, and load orders — full Cyrillic & `OneDrive\Документы` support.
 - **1-Click Zero-Copy Migrator (MO2 & Vortex):** imports existing Mod Organizer 2 and Vortex setups strictly read-only with `0 MB` mod duplication.
 - **User Fork + Clean Test Mode:** layer your own mods cleanly above any mod setup without breaking updates; toggle `--clean-base` with automatic Save Shield (`_CleanTest`) for clean diagnostics.
-- **Deep Crash Radar & Engine Doctor:** attributes crash logs (`Buffout 4`, `Crash Logger SSE`, `RED4ext`, `StratumAbort`) directly to the owning VFS mod; detects and fixes Creation Engine plugin/BA2 limits before launch.
+- **Deep Crash Radar & Engine Doctor:** attributes crash logs (`Buffout 4`, `Crash Logger SSE`, `RED4ext`, `StratumAbort`) directly to the owning VFS mod; detects and fixes Creation Engine plugin/BA2 limits before launch; includes a non-destructive **Turbo Archive Compiler** (`Loose -> BA2 / BSA v105`) and official **Windows 11 Dev Drive (ReFS)** diagnostics (zero antivirus exclusions required).
 - **Nexus Collections Autopilot + BYOF `.wabbajack` + Octodiff:** clean-room `fomod/ModuleConfig.xml` installer with FOMOD memory, in-memory `BSDIFF40` & streaming `OCTODELTA` patching, and 8-language Nexus translation finder.
+- **Reproducible CI & Security Policy:** built transparently via GitHub Actions (`.github/workflows/ci-build.yml`); see [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
 
 ---
 
@@ -95,12 +92,18 @@ Every star ⭐, bug report, live test on a new game, or cup of coffee helps keep
 
 ---
 
-## License
+## License & Governance
 
 STRATUM is open-source software licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0`)**.
 
-- You are free to inspect, audit, build, use, modify, and contribute to STRATUM under the terms of `AGPL-3.0`.
-- **Commercial / Dual Licensing:** if you need a closed-source, custom-branded (White-Label), or proprietary commercial distribution based on STRATUM without `AGPL-3.0` disclosure requirements, contact us via [https://stratum-core.com](https://stratum-core.com).
+- **Open-Source Core (`AGPL-3.0`):** Everything in this repository — `StratumVFS_x64.dll`, `StratumRun.exe`, `StratumPack.exe`, `StratumUI.exe`, all game engine adapters, Turbo Archive Compiler, Migrator, and test suites — is free and open-source under `AGPL-3.0`.
+- **Commercial / Dual Licensing Boundary:** Optional commercial licenses are offered solely for organizations or creators who need a closed-source, custom-branded (White-Label) distribution or proprietary hosted backend integration without `AGPL-3.0` source-disclosure obligations. Contact us via [https://stratum-core.com](https://stratum-core.com).
+- **Project Documentation & Policies:**
+  - Benchmarks & Methodology: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)
+  - Security Policy: [`SECURITY.md`](SECURITY.md)
+  - Code Signing Policy: [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md)
+  - Contributing Guide: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+  - Third-Party Notices: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
 
 ---
 
@@ -109,7 +112,7 @@ STRATUM is open-source software licensed under the **GNU Affero General Public L
 
 **STRATUM** — это мульти-движковая **платформа управления модами** и 100% нативный clean-room **C++20 x64 движок виртуальной файловой системы (`StratumVFS v2`)**.
 
-- **Статус: активная бета (`v1.2.18-beta`).** Мы постоянно развиваем платформу, тестируем её в реальных играх и расширяем список поддерживаемых движков и игр.
+- **Статус: активная бета (`v1.2.19-beta`).** Мы постоянно развиваем платформу, тестируем её в реальных играх и расширяем список поддерживаемых движков и игр.
 - **Все локальные функции — 100% БЕСПЛАТНО НАВСЕГДА:** всё, что работает на вашем ПК без серверных затрат (ядро `StratumVFS v2`, все адаптеры игр, Zero-Copy импорт MO2/Vortex, User Fork / Clean Test Mode, Time Machine, клонирование профилей, Crash Radar, фиксация экрана/DPI, BYOF `.wabbajack`, автопилот коллекций Nexus, 8 языков интерфейса) — **полностью бесплатно и с открытым кодом**, без рекламы, Overwolf и ограничений скорости.
 - **Поддерживаемые игры и честный статус проверки** *(14 игр на 8 семействах движков, список постоянно расширяется через `engines/catalog.json`)*:
   - **✅ Проверено вживую в реальной игре (4 игры, 3 разных движка):**

@@ -1987,7 +1987,8 @@
     }
   }
 
-  // ---- PRE-FLIGHT ENGINE DOCTOR (4-MODULE VFS AUTO-HEALER) ----
+  // ---- PRE-FLIGHT ENGINE DOCTOR (4-MODULE VFS AUTO-HEALER + TURBO ARCHIVE COMPILER + WIN11 DEV DRIVE) ----
+  let turboPollTimer = null;
   async function loadEngineDoctor() {
     const pBar = document.getElementById('playerDoctorBar');
     const aBar = document.getElementById('archDoctorBar');
@@ -1997,49 +1998,96 @@
       const lim = await api(`/api/doctor/limits?profileId=${encodeURIComponent(reqPid)}`);
       if (state.activeProfileId !== reqPid) return;
       state.lastDoctorLimits = lim;
-      if (!lim || !lim.applicable) {
+      const sp = lim && lim.storagePerf ? lim.storagePerf : null;
+      const ta = lim && lim.turboArchive ? lim.turboArchive : null;
+      const tj = lim && lim.turboJob ? lim.turboJob : null;
+      const showDevDrivePill = Boolean(sp && sp.supportsDevDrive);
+      if (!lim || (!lim.applicable && !showDevDrivePill)) {
         if (pBar) pBar.classList.add('hidden');
         if (aBar) aBar.classList.add('hidden');
         return;
       }
 
-      const fullOver = lim.fullPlugins > lim.fullPluginLimit;
-      const fullWarn = !fullOver && lim.fullPlugins >= 245;
-      const mainOverRaw = lim.isBa2Engine && lim.ba2MainCount > lim.ba2MainLimit;
-      const texOverRaw  = lim.isBa2Engine && lim.ba2TexCount > lim.ba2TexLimit;
+      const fullOver = lim.applicable && lim.fullPlugins > lim.fullPluginLimit;
+      const fullWarn = lim.applicable && !fullOver && lim.fullPlugins >= 245;
+      const mainOverRaw = lim.applicable && lim.isBa2Engine && lim.ba2MainCount > lim.ba2MainLimit;
+      const texOverRaw  = lim.applicable && lim.isBa2Engine && lim.ba2TexCount > lim.ba2TexLimit;
       const ba2Danger   = (mainOverRaw || texOverRaw) && !lim.hasNativeBa2Unlocker;
-      const ba2Warn     = !ba2Danger && lim.isBa2Engine && !lim.hasNativeBa2Unlocker &&
+      const ba2Warn     = !ba2Danger && lim.applicable && lim.isBa2Engine && !lim.hasNativeBa2Unlocker &&
                           (lim.ba2MainCount > 245 || lim.ba2TexCount > 245);
 
-      const barTone = (fullOver || ba2Danger) ? 'danger' : ((fullWarn || ba2Warn) ? 'warn' : '');
+      const barTone = (fullOver || ba2Danger) ? 'danger' : ((fullWarn || ba2Warn || (ta && ta.active && ta.stale)) ? 'warn' : '');
+
+      const fmtCountK = (n) => n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+      const fmtGb = (b) => `${(Number(b || 0) / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 
       const renderInto = (el, isCompact) => {
         if (!el) return;
         el.className = `engine-doctor-bar${isCompact ? ' compact' : ''}${barTone ? ' ' + barTone : ''}`;
         const pills = [];
-        const fullCls = fullOver ? 'over' : (fullWarn ? 'warn' : 'ok');
-        pills.push(`<span class="doc-pill ${fullCls}" title="${L('Активные полные ESM/ESP слоты (потолок движка 254)', 'Active Full ESM/ESP slots (engine ceiling 254)')}"><span class="doc-lbl">Full ESP:</span> ${lim.fullPlugins}/${lim.fullPluginLimit}</span>`);
-        pills.push(`<span class="doc-pill ok" title="${L('Лёгкие ESL / 0x0200 плагины (лимит 4096)', 'Light ESL / 0x0200 plugins (limit 4096)')}"><span class="doc-lbl">ESL:</span> ${lim.lightPlugins}/${lim.lightPluginLimit}</span>`);
+        if (lim.applicable) {
+          const fullCls = fullOver ? 'over' : (fullWarn ? 'warn' : 'ok');
+          pills.push(`<span class="doc-pill ${fullCls}" title="${L('Активные полные ESM/ESP слоты (потолок движка 254)', 'Active Full ESM/ESP slots (engine ceiling 254)')}"><span class="doc-lbl">Full ESP:</span> ${lim.fullPlugins}/${lim.fullPluginLimit}</span>`);
+          pills.push(`<span class="doc-pill ok" title="${L('Лёгкие ESL / 0x0200 плагины (лимит 4096)', 'Light ESL / 0x0200 plugins (limit 4096)')}"><span class="doc-lbl">ESL:</span> ${lim.lightPlugins}/${lim.lightPluginLimit}</span>`);
 
-        if (lim.isBa2Engine) {
-          const mCls = mainOverRaw ? (lim.hasNativeBa2Unlocker ? 'unlocker' : 'over') : (lim.ba2MainCount > 245 && !lim.hasNativeBa2Unlocker ? 'warn' : 'ok');
-          const tCls = texOverRaw  ? (lim.hasNativeBa2Unlocker ? 'unlocker' : 'over') : (lim.ba2TexCount > 245 && !lim.hasNativeBa2Unlocker ? 'warn' : 'ok');
-          pills.push(`<span class="doc-pill ${mCls}" title="${L('Активные BTDX GNRL Main.ba2 архивы', 'Active BTDX GNRL Main.ba2 archives')}"><span class="doc-lbl">Main BA2:</span> ${lim.ba2MainCount}/${lim.ba2MainLimit}</span>`);
-          pills.push(`<span class="doc-pill ${tCls}" title="${L('Активные BTDX DX10 Textures.ba2 архивы', 'Active BTDX DX10 Textures.ba2 archives')}"><span class="doc-lbl">Tex BA2:</span> ${lim.ba2TexCount}/${lim.ba2TexLimit}</span>`);
-          if (lim.hasNativeBa2Unlocker && lim.nativeUnlockerName) {
-            pills.push(`<span class="doc-pill unlocker" title="${L('Обнаружен F4SE-анлокер лимита BA2', 'Native F4SE BA2 limit unlocker active')}">⚡ ${escHtml(lim.nativeUnlockerName)} ✓</span>`);
+          if (lim.isBa2Engine) {
+            const mCls = mainOverRaw ? (lim.hasNativeBa2Unlocker ? 'unlocker' : 'over') : (lim.ba2MainCount > 245 && !lim.hasNativeBa2Unlocker ? 'warn' : 'ok');
+            const tCls = texOverRaw  ? (lim.hasNativeBa2Unlocker ? 'unlocker' : 'over') : (lim.ba2TexCount > 245 && !lim.hasNativeBa2Unlocker ? 'warn' : 'ok');
+            pills.push(`<span class="doc-pill ${mCls}" title="${L('Активные BTDX GNRL Main.ba2 архивы', 'Active BTDX GNRL Main.ba2 archives')}"><span class="doc-lbl">Main BA2:</span> ${lim.ba2MainCount}/${lim.ba2MainLimit}</span>`);
+            pills.push(`<span class="doc-pill ${tCls}" title="${L('Активные BTDX DX10 Textures.ba2 архивы', 'Active BTDX DX10 Textures.ba2 archives')}"><span class="doc-lbl">Tex BA2:</span> ${lim.ba2TexCount}/${lim.ba2TexLimit}</span>`);
+            if (lim.hasNativeBa2Unlocker && lim.nativeUnlockerName) {
+              pills.push(`<span class="doc-pill unlocker" title="${L('Обнаружен F4SE-анлокер лимита BA2', 'Native F4SE BA2 limit unlocker active')}">⚡ ${escHtml(lim.nativeUnlockerName)} ✓</span>`);
+            }
+          } else if (lim.bsaCount > 0) {
+            pills.push(`<span class="doc-pill ok"><span class="doc-lbl">BSA:</span> ${lim.bsaCount}</span>`);
           }
-        } else if (lim.bsaCount > 0) {
-          pills.push(`<span class="doc-pill ok"><span class="doc-lbl">BSA:</span> ${lim.bsaCount}</span>`);
+
+          if (lim.hiddenBa2Count > 0) {
+            pills.push(`<span class="doc-pill vfs-hid" title="${L('Мелкие/склеенные .ba2 виртуально скрыты от игры через StratumVFS (оригиналы модов не тронуты)', 'Offloaded/merged .ba2 archives virtually hidden via StratumVFS (source mods untouched)')}">VFS: −${lim.hiddenBa2Count} BA2</span>`);
+          }
+          pills.push(`<span class="doc-pill ok" title="${L('StratumVFS_x64.dll автоматически поднимает лимит открытых файлов CRT с 512 до 8192', 'StratumVFS_x64.dll automatically raises Windows CRT file descriptor limit from 512 to 8192')}">MaxStdIO: 8192 ✓</span>`);
         }
 
-        if (lim.hiddenBa2Count > 0) {
-          pills.push(`<span class="doc-pill vfs-hid" title="${L('Мелкие/склеенные .ba2 виртуально скрыты от игры через StratumVFS (оригиналы модов не тронуты)', 'Offloaded/merged .ba2 archives virtually hidden via StratumVFS (source mods untouched)')}">VFS: −${lim.hiddenBa2Count} BA2</span>`);
+        // Solution 1: Non-destructive Turbo Archive Compiler status pill (Fallout 4 BA2 / Skyrim SE BSA v105)
+        const turboApplicable = Boolean(ta && ta.applicable);
+        const turboRunning = Boolean(tj && tj.running);
+        if (turboApplicable && turboRunning) {
+          const pct = tj.total > 0 ? Math.min(99, Math.round((tj.done * 100) / tj.total)) : 0;
+          pills.push(`<span class="doc-pill warn" title="${L('Неразрушающая компиляция loose-ассетов в родные архивы без отключения антивируса', 'Non-destructive compilation of loose assets into native archives with full AV protection')}">⏳ Turbo: ${tj.total > 0 ? `${fmtCountK(tj.done)}/${fmtCountK(tj.total)} (${pct}%)` : escHtml(tj.phase || 'scanning')}</span>`);
+        } else if (turboApplicable && ta.active) {
+          const extLbl = ta.engineId === 'fallout4' ? 'BA2' : 'BSA';
+          const tCls = ta.stale ? 'warn' : 'unlocker';
+          const tip = ta.stale
+            ? L('Состав модов изменился — пересоберите Turbo-архивы для синхронизации (оригиналы модов не изменены)', 'Mod list changed — rebuild Turbo archives to sync (source mods untouched)')
+            : L(`Неразрушающий Turbo-кэш: ${ta.packedFiles} loose-файлов упаковано в ${ta.archivesCreated} ${extLbl} (${fmtGb(ta.packedBytes)}). Защита ПК активна на 100%, оригиналы модов не тронуты.`,
+                `Non-destructive Turbo cache: ${ta.packedFiles} loose files compiled into ${ta.archivesCreated} ${extLbl} (${fmtGb(ta.packedBytes)}). Full AV protection active, source mods untouched.`);
+          pills.push(`<span class="doc-pill ${tCls}" title="${escHtml(tip)}">⚡ Turbo: ${fmtCountK(ta.packedFiles)} → ${ta.archivesCreated} ${extLbl}${ta.stale ? ' ⚠' : ' ✓'}</span>`);
         }
-        pills.push(`<span class="doc-pill ok" title="${L('StratumVFS_x64.dll автоматически поднимает лимит открытых файлов CRT с 512 до 8192', 'StratumVFS_x64.dll automatically raises Windows CRT file descriptor limit from 512 to 8192')}">MaxStdIO: 8192 ✓</span>`);
 
-        const showNexusHints = lim.engineId === 'fallout4' && !lim.hasNativeBa2Unlocker && (lim.ba2MainCount > 245 || lim.ba2TexCount > 245);
-        const canFixBtn = !!lim.canDoctorFix;
+        // Solution 2: Official Windows 11 Dev Drive (ReFS Asynchronous Performance Mode — ZERO AV exclusions!)
+        if (showDevDrivePill) {
+          if (sp.isDevDrive) {
+            pills.push(`<span class="doc-pill unlocker" title="${L('Официальный Microsoft Dev Drive (ReFS): Защитник Windows работает на 100% без исключений, в асинхронном Performance Mode!', 'Official Microsoft Dev Drive (ReFS): Windows Defender stays 100% active with zero exclusions in asynchronous Performance Mode!')}">🛡️ Dev Drive (ReFS) ✓</span>`);
+          } else {
+            const avail = Array.isArray(sp.availableDevDrives) && sp.availableDevDrives.length > 0 ? sp.availableDevDrives[0] : null;
+            const dTip = avail
+              ? L(`Обнаружен готовый Windows 11 Dev Drive (${avail.rootPath}, свободно ${fmtGb(avail.freeBytes)}). Перенос рабочей папки туда включает асинхронный Performance Mode Защитника без исключений!`,
+                  `Windows 11 Dev Drive detected (${avail.rootPath}, ${fmtGb(avail.freeBytes)} free). Moving workspace there enables Defender Async Performance Mode with zero exclusions!`)
+              : L(`Том ${sp.targetRoot} использует ${sp.fileSystem}. На Windows 11 официальный Dev Drive (ReFS) ускоряет загрузку 100k+ файлов модов БЕЗ добавления исключений антивируса (нажмите, чтобы открыть «Диски и тома» Windows).`,
+                  `Volume ${sp.targetRoot} uses ${sp.fileSystem}. On Windows 11, an official Dev Drive (ReFS) accelerates 100k+ mod files WITHOUT antivirus exclusions (click to open Windows Disks & Volumes).`);
+            pills.push(`<button class="doc-link-btn" data-doc-devdrive="1" title="${escHtml(dTip)}">${avail ? `🛡️ Dev Drive (${escHtml(avail.rootPath)}) ↗` : `💿 ${escHtml(sp.fileSystem || 'NTFS')} → Dev Drive ↗`}</button>`);
+          }
+        }
+
+        const showNexusHints = lim.applicable && lim.engineId === 'fallout4' && !lim.hasNativeBa2Unlocker && (lim.ba2MainCount > 245 || lim.ba2TexCount > 245);
+        const canFixBtn = Boolean(lim.applicable && lim.canDoctorFix);
+
+        const turboActionHtml = turboApplicable && !turboRunning ? (
+          ta.active
+            ? `${ta.stale ? `<button class="action-btn amber small" data-doc-turbo="build" title="${L('Пересобрать Turbo-архивы под текущий порядок модов', 'Rebuild Turbo archives for current mod order')}">↻ ${L('Пересобрать Turbo', 'Rebuild Turbo')}</button>` : ''}
+               <button class="action-btn ghost small" data-doc-turbo="clear" title="${L('Удалить временный Turbo-кэш и вернуть loose-файлы (оригиналы модов не менялись)', 'Remove Turbo cache and restore loose files (source mods untouched)')}">↺ ${L('Сбросить Turbo', 'Clear Turbo')}</button>`
+            : `<button class="action-btn emerald small" data-doc-turbo="build" title="${L('Неразрушающая упаковка loose-ассетов (.nif/.bgsm/.hkx/.wav/.fuz/.pex) в родные BA2/BSA — ускоряет запуск и игру при 100% активном антивирусе', 'Non-destructively compile loose static assets into native BA2/BSA — speeds up boot and gameplay with 100% active antivirus')}">⚡ ${L('Turbo Pack', 'Turbo Pack')} (${ta.engineId === 'fallout4' ? 'BA2' : 'BSA'})</button>`
+        ) : '';
 
         el.innerHTML = `
           <div class="doc-left">
@@ -2051,6 +2099,7 @@
               <button class="doc-link-btn" data-doc-nexus="https://www.nexusmods.com/fallout4/mods/84214" title="Открыть Addictol на Nexus Mods">Addictol ↗</button>
               <button class="doc-link-btn" data-doc-nexus="https://www.nexusmods.com/fallout4/mods/109707" title="Открыть Archive Limit Breaker на Nexus Mods">ALB ↗</button>
             ` : ''}
+            ${turboActionHtml}
             ${canFixBtn ? `<button class="action-btn ${barTone ? 'amber' : 'emerald'} small" data-doc-act="apply">${t('doctor.btnAutoFix')}</button>` : ''}
             ${lim.hiddenBa2Count > 0 ? `<button class="action-btn ghost small" data-doc-act="reset" title="${t('doctor.btnResetTip')}">${t('doctor.btnResetBa2')}</button>` : ''}
           </div>
@@ -2062,6 +2111,64 @@
             body: JSON.stringify({ target: 'nexus_mod', url: b.getAttribute('data-doc-nexus') })
           }).catch(() => {});
         });
+
+        const devDriveBtn = el.querySelector('[data-doc-devdrive]');
+        if (devDriveBtn) {
+          devDriveBtn.onclick = async () => {
+            showToast(L(
+              '🛡️ Открываю «Диски и тома» Windows 11 → «Создать Dev Drive (ReFS)». Защитник Windows останется включён на 100% (без исключений!), в быстром асинхронном режиме.',
+              '🛡️ Opening Windows 11 Disks & Volumes → Create Dev Drive (ReFS). Windows Defender stays 100% enabled (no exclusions!) in asynchronous Performance Mode.'
+            ));
+            await api('/api/system/open-devdrive-settings', { method: 'POST', body: '{}' }).catch(() => {});
+          };
+        }
+
+        const turboBuildBtn = el.querySelector('[data-doc-turbo="build"]');
+        if (turboBuildBtn) {
+          turboBuildBtn.onclick = async () => {
+            turboBuildBtn.disabled = true;
+            turboBuildBtn.textContent = L('⏳ Компиляция...', '⏳ Compiling...');
+            showToast(L(
+              '⚡ Turbo Archive Compiler: неразрушающая упаковка loose-ассетов в родные архивы (папка mods не изменяется)...',
+              '⚡ Turbo Archive Compiler: non-destructively packing loose static assets into native archives (mods untouched)...'
+            ));
+            try {
+              const r = await api('/api/profile/turbo-pack/build', {
+                method: 'POST',
+                body: JSON.stringify({ profileId: reqPid, includeTextures: false })
+              });
+              if (r && r.ok) {
+                startTurboPoll(reqPid);
+                await loadEngineDoctor();
+              } else {
+                showToast(L(`Ошибка Turbo Pack: ${(r && r.error) || 'unknown'}`, `Turbo Pack error: ${(r && r.error) || 'unknown'}`));
+                turboBuildBtn.disabled = false;
+              }
+            } catch (e) {
+              showToast(L(`Ошибка Turbo Pack: ${e.message}`, `Turbo Pack error: ${e.message}`));
+              turboBuildBtn.disabled = false;
+            }
+          };
+        }
+
+        const turboClearBtn = el.querySelector('[data-doc-turbo="clear"]');
+        if (turboClearBtn) {
+          turboClearBtn.onclick = async () => {
+            turboClearBtn.disabled = true;
+            try {
+              const r = await api('/api/profile/turbo-pack/clear', {
+                method: 'POST',
+                body: JSON.stringify({ profileId: reqPid })
+              });
+              if (r && r.ok) {
+                showToast(L('✓ Turbo-архивы удалены, исходные loose-файлы снова активны', '✓ Turbo archives cleared; original loose files active again'));
+                await loadLayers(true);
+              }
+            } catch (_) {
+              turboClearBtn.disabled = false;
+            }
+          };
+        }
 
         const applyBtn = el.querySelector('[data-doc-act="apply"]');
         if (applyBtn) {
@@ -2115,10 +2222,39 @@
 
       renderInto(pBar, false);
       renderInto(aBar, true);
+      if (turboRunning) startTurboPoll(reqPid);
     } catch (_) {
       if (pBar) pBar.classList.add('hidden');
       if (aBar) aBar.classList.add('hidden');
     }
+  }
+
+  function startTurboPoll(pid) {
+    if (turboPollTimer) return;
+    turboPollTimer = setInterval(async () => {
+      try {
+        const st = await api(`/api/profile/turbo-pack?profileId=${encodeURIComponent(pid)}`);
+        if (!st || !st.running) {
+          clearInterval(turboPollTimer);
+          turboPollTimer = null;
+          if (st && st.lastOk) {
+            const gb = (Number(st.lastBytesWritten || 0) / (1024 * 1024 * 1024)).toFixed(1);
+            showToast(L(
+              `⚡ Turbo Pack готов! Упаковано ${st.lastPackedFiles || 0} файлов → ${st.lastArchivesCreated || 0} архив(ов) (${gb} GB) за ${(st.lastElapsedSec || 0).toFixed(1)} с`,
+              `⚡ Turbo Pack complete! Compiled ${st.lastPackedFiles || 0} files → ${st.lastArchivesCreated || 0} archive(s) (${gb} GB) in ${(st.lastElapsedSec || 0).toFixed(1)}s`
+            ));
+          } else if (st && st.lastError) {
+            showToast(L(`Ошибка Turbo Pack: ${st.lastError}`, `Turbo Pack failed: ${st.lastError}`));
+          }
+          await loadLayers(true);
+        } else if (state.activeProfileId === pid) {
+          await loadEngineDoctor();
+        }
+      } catch (_) {
+        clearInterval(turboPollTimer);
+        turboPollTimer = null;
+      }
+    }, 800);
   }
 
   // ---- PROFILE DISK STORAGE & DOWNLOADS CLEANER BAR ----
@@ -4421,6 +4557,117 @@
   // ---- NATIVE WABBAJACK (.wabbajack) MODLIST IMPORTER ----
   let wjPollTimer = null;
   let lastInstalledWjProfId = '';
+  let lastWjInspect = null;
+  let lastWjManualItems = [];
+  let lastWjDestDir = '';
+
+  function normWjUrl(u) {
+    const s = String(u || '').trim().replace(/#.*$/, '').replace(/\/+$/, '');
+    const m = s.match(/^(https?:\/\/[^/?#]+)(.*)$/i);
+    return m ? (m[1].toLowerCase() + m[2]) : s.toLowerCase();
+  }
+
+  function getWjBrowserItems(items) {
+    const arr = Array.isArray(items) ? items : [];
+    // Exclude closed Wabbajack CDN items (not downloadable in a web browser; BYOF local folder reuse only)
+    const valid = arr.filter(x => x && x.sourceType !== 'wabbajack_cdn' && typeof x.url === 'string' && x.url.startsWith('https://'));
+    // Group contiguously by normalized URL; pending groups first, fully-downloaded groups after
+    const groups = [];
+    const byUrl = new Map();
+    for (const it of valid) {
+      const k = normWjUrl(it.url);
+      let g = byUrl.get(k);
+      if (!g) {
+        g = { key: k, items: [], hasPending: false };
+        byUrl.set(k, g);
+        groups.push(g);
+      }
+      if (!it.downloaded) g.hasPending = true;
+      g.items.push(it);
+    }
+    groups.sort((a, b) => (a.hasPending === b.hasPending) ? 0 : (a.hasPending ? -1 : 1));
+    const out = [];
+    for (const g of groups) {
+      g.items.sort((a, b) => (!!a.downloaded === !!b.downloaded) ? 0 : (a.downloaded ? 1 : -1));
+      for (const it of g.items) out.push(it);
+    }
+    return out;
+  }
+
+  let wjBrowserWatchTimer = null;
+
+  function startWjBrowserWatcher(totalBrowserItems) {
+    if (wjBrowserWatchTimer) clearInterval(wjBrowserWatchTimer);
+    let lastDoneCnt = -1;
+    wjBrowserWatchTimer = setInterval(async () => {
+      try {
+        const st = await api('/api/browser/status');
+        if (!st) return;
+        const tot = st.totalItems || totalBrowserItems || 0;
+        const done = st.downloadedCount || 0;
+        const rem = Math.max(0, tot - done);
+        if (done !== lastDoneCnt) {
+          lastDoneCnt = done;
+          const baseLbl = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('wj.btnBrowser') : '🌐 Браузер для ручных';
+          const btnPrevBr = document.getElementById('btnWjOpenBrowserPrev');
+          if (btnPrevBr && !btnPrevBr.classList.contains('hidden')) {
+            btnPrevBr.textContent = `${baseLbl} (${done}/${tot}${rem === 0 && tot > 0 ? ' ✓' : ''})`;
+          }
+          const progBrBtn = document.getElementById('btnWjProgBrowser');
+          if (progBrBtn && !progBrBtn.classList.contains('hidden')) {
+            if (rem > 0) progBrBtn.textContent = `${baseLbl} (${done}/${tot})`;
+            else progBrBtn.classList.add('hidden');
+          }
+        }
+        if (!st.open) {
+          clearInterval(wjBrowserWatchTimer);
+          wjBrowserWatchTimer = null;
+          if ((document.getElementById('wjPathInput')?.value || '').trim()) {
+            inspectWabbajackFromInputs();
+          }
+        }
+      } catch (_) {}
+    }, 1200);
+  }
+
+  async function openWabbajackDownloadBrowser(items, destDir, startIndex = 0) {
+    const valid = getWjBrowserItems(items);
+    if (!valid.length) {
+      showToast('Нет ручных файлов с внешними HTTPS-ссылками.');
+      return false;
+    }
+    const targetDir = (destDir || lastWjDestDir || (document.getElementById('wjDownloadsInput')?.value || '').trim());
+    if (!targetDir) {
+      showToast('Сначала разберите .wabbajack файл, чтобы определить папку загрузок.');
+      return false;
+    }
+    const payload = {
+      profileId: lastInstalledWjProfId || 'wabbajack',
+      destDir: targetDir,
+      language: (typeof i18n !== 'undefined' && i18n.lang) ? i18n.lang : 'ru',
+      startIndex: Math.max(0, Math.min(startIndex, valid.length - 1)),
+      items: valid.map(m => ({
+        name: m.name || m.fileName || m.url,
+        expectedFilename: m.fileName || m.name || '',
+        url: m.url,
+        instructions: m.prompt || (m.fileName ? `Скачайте файл: ${m.fileName}` : ''),
+        downloaded: !!m.downloaded
+      }))
+    };
+    try {
+      const br = await api('/api/browser/open', { method: 'POST', body: JSON.stringify(payload) });
+      if (br && br.ok) {
+        const doneCnt = valid.filter(x => x.downloaded).length;
+        showToast(`🌐 Открыт встроенный браузер STRATUM (${doneCnt}/${valid.length}) — файлы авто-сохраняются в ${br.destDir || targetDir}`);
+        startWjBrowserWatcher(valid.length);
+        return true;
+      }
+      showToast(`Не удалось открыть встроенный браузер: ${(br && br.error) || 'ошибка'}`);
+    } catch (_) {
+      showToast('Ошибка запуска встроенного браузера STRATUM');
+    }
+    return false;
+  }
 
   const btnPlayerGoWj = document.getElementById('playerGoWabbajackBtn');
   if (btnPlayerGoWj) {
@@ -4449,6 +4696,10 @@
         showToast(`Ошибка чтения .wabbajack: ${r.error || 'неверный файл'}`);
         return;
       }
+      lastWjInspect     = r;
+      lastWjManualItems = Array.isArray(r.manualItems) ? r.manualItems : [];
+      lastWjDestDir     = r.downloadsDestDir || dlDir || '';
+
       document.getElementById('wjPrevName').textContent = r.name || 'Wabbajack Modlist';
       document.getElementById('wjPrevGame').textContent = (r.engineId || 'SSE').toUpperCase();
       const verTag = r.expectedGameVersion ? ` • Версия игры: ${r.expectedGameVersion}` : '';
@@ -4459,6 +4710,20 @@
       const manTxt = r.manualArchives > 0 ? ` • Ручных: ${r.manualArchives}` : '';
       document.getElementById('wjPrevStats').textContent =
         `Архивов: ${r.archiveTotal} (Nexus: ${r.nexusArchives}, HTTP: ${r.httpArchives}, CDN: ${r.cdnArchives}, Game: ${r.gameFileArchives}${manTxt}${reusedTxt}) • Объём: ${formatBytes(r.totalDownloadBytes || 0)} • Директив: ${d.total || 0} (Octodiff-патчей: ${d.patchedFromArchive || 0}, Inline: ${(d.inlineFile || 0) + (d.remappedInlineFile || 0)})`;
+
+      const browserQueue = getWjBrowserItems(lastWjManualItems);
+      const doneManual = browserQueue.filter(x => x.downloaded).length;
+      const btnPrevBr = document.getElementById('btnWjOpenBrowserPrev');
+      if (btnPrevBr) {
+        if (browserQueue.length > 0) {
+          const baseLbl = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('wj.btnBrowser') : '🌐 Браузер для ручных';
+          btnPrevBr.textContent = `${baseLbl} (${doneManual}/${browserQueue.length}${doneManual === browserQueue.length ? ' ✓' : ''})`;
+          btnPrevBr.classList.remove('hidden');
+        } else {
+          btnPrevBr.classList.add('hidden');
+        }
+      }
+
       const list = document.getElementById('wjArchiveList');
       list.innerHTML = (r.archives || []).slice(0, 80).map((a, idx) =>
         `<div>${idx + 1}. <strong>${escHtml(a.modName || a.name)}</strong> <span style="opacity:.7">[${escHtml(a.sourceType)}${a.foundLocally ? ' • локально ✓' : ''}]</span> — ${formatBytes(a.sizeBytes || 0)}</div>`
@@ -4469,6 +4734,16 @@
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  const btnWjOpenBrowserPrev = document.getElementById('btnWjOpenBrowserPrev');
+  if (btnWjOpenBrowserPrev) {
+    btnWjOpenBrowserPrev.onclick = () => openWabbajackDownloadBrowser(lastWjManualItems, lastWjDestDir, 0);
+  }
+
+  const btnWjProgBrowser = document.getElementById('btnWjProgBrowser');
+  if (btnWjProgBrowser) {
+    btnWjProgBrowser.onclick = () => openWabbajackDownloadBrowser(lastWjManualItems, lastWjDestDir, 0);
   }
 
   const btnWjBrowse = document.getElementById('btnWjBrowse');
@@ -4513,16 +4788,43 @@
         const errBox = document.getElementById('wjProgErrors');
         const doneRow = document.getElementById('wjDoneRow');
         const cancelBtn = document.getElementById('btnWjCancel');
+        const progBrBtn = document.getElementById('btnWjProgBrowser');
+        const resumeBtn = document.getElementById('btnWjResumeInstall');
+        const openInstBtn = document.getElementById('btnWjOpenInstalled');
         if (!box) return;
         box.classList.remove('hidden');
+
+        if (j.downloadsDestDir) lastWjDestDir = j.downloadsDestDir;
+        if (Array.isArray(j.manualItems) && j.manualItems.length > 0) {
+          lastWjManualItems = j.manualItems;
+        }
+        if (j.profileId) lastInstalledWjProfId = j.profileId;
+
+        const browserQueue = getWjBrowserItems(lastWjManualItems);
+        const doneManual = browserQueue.filter(x => x.downloaded).length;
+        const pendingManual = browserQueue.length - doneManual;
+        if (progBrBtn) {
+          if (browserQueue.length > 0 && pendingManual > 0) {
+            const baseLbl = (typeof i18n !== 'undefined' && i18n.t) ? i18n.t('wj.btnBrowser') : '🌐 Браузер для ручных';
+            progBrBtn.textContent = `${baseLbl} (${doneManual}/${browserQueue.length})`;
+            progBrBtn.classList.remove('hidden');
+          } else {
+            progBrBtn.classList.add('hidden');
+          }
+        }
 
         const pct = j.totalItems > 0 ? Math.min(100, Math.round((j.currentIndex / j.totalItems) * 100)) : (j.state === 'DONE' ? 100 : 12);
         bar.style.width = pct + '%';
         meta.textContent = `[${j.state}] ${j.currentIndex || 0}/${j.totalItems || '?'} • ${j.message || j.currentItem || ''}`;
 
-        const notes = [...(j.manualMissing || []).map(x => `Ручной файл: ${x}`), ...(j.errors || [])];
+        const errs = Array.isArray(j.errors) ? j.errors : [];
+        const notes = [];
+        if (pendingManual > 0) {
+          notes.push(`🌐 Ожидают скачивания во встроенном браузере STRATUM: ${pendingManual} файл(ов) → сохраняются в ${lastWjDestDir || 'downloads'}`);
+        }
+        for (const e of errs.slice(0, 8)) notes.push(e);
         if (notes.length) {
-          errBox.textContent = notes.slice(0, 12).join('\n');
+          errBox.textContent = notes.join('\n');
           errBox.classList.remove('hidden');
         } else {
           errBox.classList.add('hidden');
@@ -4532,12 +4834,21 @@
           clearInterval(wjPollTimer);
           wjPollTimer = null;
           if (cancelBtn) cancelBtn.classList.add('hidden');
-          if (j.state === 'DONE' || j.state === 'MANUAL_REQUIRED') {
+          if (j.state === 'DONE') {
             bar.style.width = '100%';
             lastInstalledWjProfId = j.profileId || '';
+            if (resumeBtn) resumeBtn.classList.add('hidden');
+            if (openInstBtn) openInstBtn.classList.remove('hidden');
             doneRow.classList.remove('hidden');
             showToast(j.message || 'Сборка Wabbajack установлена!');
             await loadProfiles();
+          } else if (j.state === 'MANUAL_REQUIRED') {
+            bar.style.width = '100%';
+            lastInstalledWjProfId = j.profileId || '';
+            if (resumeBtn) resumeBtn.classList.remove('hidden');
+            if (openInstBtn) openInstBtn.classList.add('hidden');
+            doneRow.classList.remove('hidden');
+            showToast(j.message || 'Докачайте ручные файлы во встроенном браузере и нажмите «Продолжить установку»!');
           } else {
             showToast(j.message || `Wabbajack: ${j.state}`);
           }
@@ -4546,30 +4857,39 @@
     }, 600);
   }
 
-  const btnWjInstall = document.getElementById('btnWjInstall');
-  if (btnWjInstall) {
-    btnWjInstall.onclick = async () => {
-      const wjPath = (document.getElementById('wjPathInput')?.value || '').trim();
-      const dlDir  = (document.getElementById('wjDownloadsInput')?.value || '').trim();
-      if (!wjPath) { showToast('Сначала выберите файл .wabbajack'); return; }
-      try {
-        document.getElementById('wjDoneRow').classList.add('hidden');
-        document.getElementById('btnWjCancel').classList.remove('hidden');
-        document.getElementById('wjProgressBox').classList.remove('hidden');
-        const r = await api('/api/wabbajack/install', {
-          method: 'POST',
-          body: JSON.stringify({ path: wjPath, downloadsDir: dlDir })
-        });
-        if (r.ok) {
-          pollWabbajackProgress();
-        } else {
-          showToast(`Не удалось запустить установку: ${r.error || ''}`);
+  async function startWabbajackInstall(autoOpenBrowser) {
+    const wjPath = (document.getElementById('wjPathInput')?.value || '').trim();
+    const dlDir  = (document.getElementById('wjDownloadsInput')?.value || '').trim();
+    if (!wjPath) { showToast('Сначала выберите файл .wabbajack'); return; }
+    try {
+      document.getElementById('wjDoneRow').classList.add('hidden');
+      document.getElementById('btnWjCancel').classList.remove('hidden');
+      document.getElementById('wjProgressBox').classList.remove('hidden');
+      const r = await api('/api/wabbajack/install', {
+        method: 'POST',
+        body: JSON.stringify({ path: wjPath, downloadsDir: dlDir })
+      });
+      if (r.ok) {
+        pollWabbajackProgress();
+        if (autoOpenBrowser) {
+          const pending = getWjBrowserItems(lastWjManualItems).filter(x => !x.downloaded);
+          if (pending.length > 0 && lastWjDestDir) {
+            await openWabbajackDownloadBrowser(lastWjManualItems, lastWjDestDir, 0);
+          }
         }
-      } catch (_) {
-        showToast('Ошибка запуска импорта Wabbajack');
+      } else {
+        showToast(`Не удалось запустить установку: ${r.error || ''}`);
       }
-    };
+    } catch (_) {
+      showToast('Ошибка запуска импорта Wabbajack');
+    }
   }
+
+  const btnWjInstall = document.getElementById('btnWjInstall');
+  if (btnWjInstall) btnWjInstall.onclick = () => startWabbajackInstall(true);
+
+  const btnWjResumeInstall = document.getElementById('btnWjResumeInstall');
+  if (btnWjResumeInstall) btnWjResumeInstall.onclick = () => startWabbajackInstall(false);
 
   const btnWjCancel = document.getElementById('btnWjCancel');
   if (btnWjCancel) btnWjCancel.onclick = () => api('/api/wabbajack/cancel', { method: 'POST' }).catch(() => {});

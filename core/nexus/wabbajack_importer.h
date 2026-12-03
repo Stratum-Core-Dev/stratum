@@ -38,9 +38,20 @@ struct WabbajackDirectiveSummary {
     uint32_t other = 0;
 };
 
+struct WabbajackManualItem {
+    std::string name;         // Display name (prompt or modName or fileName)
+    std::string fileName;     // Expected archive filename on disk
+    std::string url;          // Browser URL (LoversLab, Google Drive, Mega, MediaFire, Wabbajack CDN, etc.)
+    std::string prompt;       // Author prompt / download instructions
+    std::string sourceType;   // "manual" | "wabbajack_cdn"
+    uint64_t sizeBytes = 0;
+    bool downloaded = false;
+};
+
 struct WabbajackModlistInfo {
     bool ok = false;
     std::wstring filePath;
+    std::wstring downloadsDestDir;    // Effective local folder where manual/Nexus archives are saved & reused
     std::string name;
     std::string author;
     std::string version;
@@ -59,6 +70,7 @@ struct WabbajackModlistInfo {
     uint32_t manualArchiveCount = 0;
     WabbajackDirectiveSummary directives;
     std::vector<WabbajackArchiveInfo> archives;
+    std::vector<WabbajackManualItem> manualItems;
     std::string error;
 };
 
@@ -68,6 +80,7 @@ struct WabbajackInstallProgress {
     std::string modlistName;
     std::string engineId;
     std::string profileId;
+    std::string downloadsDestDir;     // UTF-8 path for embedded DownloadBrowser interception!
     std::string currentItem;
     uint32_t currentIndex = 0;
     uint32_t totalItems = 0;
@@ -81,6 +94,7 @@ struct WabbajackInstallProgress {
     uint64_t totalDownloadedBytes = 0;
     std::string message;
     std::vector<std::string> manualMissing;
+    std::vector<WabbajackManualItem> manualItems;
     std::vector<std::string> errors;
 };
 

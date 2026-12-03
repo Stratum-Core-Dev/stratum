@@ -626,6 +626,8 @@
   "wj.dlPlaceholder": "已下载归档所在文件夹（可选，例如 D:\\MO2\\downloads）",
   "wj.btnBrowseDl": "📁 归档文件夹",
   "wj.btnInstall": "⚡ 安装 Wabbajack 到 STRATUM VFS",
+  "wj.btnBrowser": "🌐 打开内置下载浏览器",
+  "wj.btnResume": "▶ 继续并完成安装",
   "wj.progTitle": "正在导入 Wabbajack...",
   "wj.progPrep": "准备中...",
   "wj.btnOpenInstalled": "▶ 打开 Wabbajack 配置",

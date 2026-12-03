@@ -25,6 +25,11 @@ docs/STRATUM_WEBSITE_MASTER_BRIEF.md
 docs/stratum_core_landing_v2.html
 docs/STORYWEALTH_LIVE_PROOF.md
 docs/LAUNCH_POSTS_REDDIT.md
+docs/PROMPTS_FLOW.txt
+docs/flow_trailer_kit/
+docs/*.mp4
+docs/*.jpg
+docs/*.png
 STRATUM.lnk
 *.lnk
 Launch_Stratum_Fallout4_Test.cmd
@@ -81,6 +86,7 @@ tests/fo4_dryrun/
 tests/_tmp_*/
 tests/pack_bench_335/
 tests/*_sandbox/
+tests/turbo_vfs_e2e/
 
 # OS & IDE clutter
 .DS_Store

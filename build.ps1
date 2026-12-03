@@ -1,6 +1,6 @@
 param([switch]$UiOnly)
 $ErrorActionPreference = 'Stop'
-$root = 'D:\StratumWorkspace'
+$root = $PSScriptRoot
 $cc = Join-Path $root 'tools\llvm-mingw\bin\x86_64-w64-mingw32-clang++.exe'
 $outDir = Join-Path $root 'build'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
@@ -81,6 +81,7 @@ if (Test-Path $uiExe) {
     "$root\core\engines\engine_adapter.cpp" `
     "$root\core\engines\runtime_guard.cpp" `
     "$root\core\engines\engine_doctor.cpp" `
+    "$root\core\engines\turbo_archive.cpp" `
     "$root\core\engines\migrator.cpp" `
     "$root\core\config\config_overlay.cpp" `
     "$root\core\nexus\nexus_client.cpp" `
@@ -89,6 +90,7 @@ if (Test-Path $uiExe) {
     "$root\core\nexus\translation_engine.cpp" `
     "$root\core\nexus\string_forwarder.cpp" `
     "$root\core\system\hw_monitor.cpp" `
+    "$root\core\system\storage_perf.cpp" `
     "$root\ui\src\ui_backend.cpp" `
     "$root\ui\src\download_browser.cpp" `
     "$root\ui\src\stratum_ui.cpp" `

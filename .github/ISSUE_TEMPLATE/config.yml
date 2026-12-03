@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability (Private Advisory)
+    url: https://github.com/Stratum-Core-Dev/stratum/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.
+  - name: Official Website & Documentation
+    url: https://stratum-core.com
+    about: Downloads, architecture overview, and release notes.

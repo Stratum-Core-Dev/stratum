@@ -1,7 +1,8 @@
 $ErrorActionPreference = 'Stop'
-$root = 'D:\StratumWorkspace'
+$root = Split-Path -Parent $PSScriptRoot
 $sb = Join-Path $root 'tests\sandbox'
 
+if (Test-Path $sb) { cmd /c rmdir /s /q "\\?\$sb" 2>$null }
 if (Test-Path $sb) { Remove-Item -Recurse -Force $sb }
 
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -80,7 +81,7 @@ $stratumRun   = Join-Path $root 'build\StratumRun.exe'
 $stratumDll   = Join-Path $root 'build\StratumVFS_x64.dll'
 $stratumTests = Join-Path $root 'build\StratumTests.exe'
 
-Write-Host '=== PART 1: StratumVFS v2 Integration Test Suite (T1-T11, --wait-tree) ==='
+Write-Host '=== PART 1: StratumVFS v2 Integration, Concurrency & Path-Fuzz Suite (T1-T15, --wait-tree) ==='
 & $stratumRun --wait-tree $profilePath $stratumDll $stratumTests $sb
 $testExit = $LASTEXITCODE
 Write-Host "StratumTests exit code: $testExit"
@@ -96,6 +97,8 @@ function Assert-Disk([bool]$cond, [string]$msg) {
 Assert-Disk (!(Test-Path (Join-Path $sb 'RealGame\Data\new_runtime_mcm.json'))) 'RealGame\Data has NO runtime-created file'
 Assert-Disk (!(Test-Path (Join-Path $sb 'RealGame\Data\mod1_only.txt'))) 'RealGame\Data has NO CoW mod1_only.txt'
 Assert-Disk (!(Test-Path (Join-Path $sb 'RealGame\Data\F4SE_NewCache'))) 'RealGame\Data has NO CreateDirectoryW leak'
+Assert-Disk (!(Test-Path (Join-Path $sb 'RealGame\Data\RaceStress'))) 'RealGame\Data has NO T14 concurrency stress leak'
+Assert-Disk ((Get-ChildItem (Join-Path $sb 'RealGame\Data') -Filter 'lp0_*' -ErrorAction SilentlyContinue).Count -eq 0) 'RealGame\Data has NO T15b >300-char long-path leak'
 Assert-Disk (([System.IO.File]::ReadAllText((Join-Path $sb 'RealGame\Data\shared.txt'))) -eq 'VANILLA_SHARED') 'RealGame\Data\shared.txt untouched'
 Assert-Disk (([System.IO.File]::ReadAllText((Join-Path $sb 'Mods\Mod1\mod1_only.txt'))) -eq 'FROM_MOD1') 'Mods\Mod1\mod1_only.txt 100% immutable'
 Assert-Disk (([System.IO.File]::ReadAllText((Join-Path $sb 'Mods\Mod1\Mod1.esp'))) -eq 'ESP1') 'Mods\Mod1\Mod1.esp STILL intact after virtual rename'

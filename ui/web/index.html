@@ -740,21 +740,24 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
                   </div>
                   <div class="nexus-prev-meta" id="wjPrevStats" style="margin-top:4px"></div>
                   <div class="nexus-mod-preview-list" id="wjArchiveList"></div>
-                  <div class="nexus-row">
+                  <div class="nexus-row" style="flex-wrap:wrap">
                     <button class="action-btn emerald" id="btnWjInstall" data-i18n="wj.btnInstall">⚡ Install Wabbajack into STRATUM VFS</button>
+                    <button class="action-btn cyan hidden" id="btnWjOpenBrowserPrev" data-i18n="wj.btnBrowser">🌐 Open Download Browser</button>
                   </div>
                 </div>
 
                 <!-- Wabbajack Live Progress -->
                 <div class="hidden" id="wjProgressBox" style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
-                  <div class="nexus-row">
+                  <div class="nexus-row" style="flex-wrap:wrap">
                     <strong id="wjProgTitle" style="flex:1;font-size:12.5px" data-i18n="wj.progTitle">Importing Wabbajack...</strong>
+                    <button class="action-btn cyan small hidden" id="btnWjProgBrowser" data-i18n="wj.btnBrowser">🌐 Open Download Browser</button>
                     <button class="action-btn amber small" id="btnWjCancel" data-i18n="nexus.btn.cancel">Cancel</button>
                   </div>
                   <div class="nexus-bar-wrap"><div class="nexus-bar-fill" id="wjBarFill" style="width:0%"></div></div>
                   <div class="nexus-prog-meta" id="wjProgMeta" data-i18n="wj.progPrep">Preparing...</div>
                   <div class="nexus-prog-errors hidden" id="wjProgErrors"></div>
-                  <div class="nexus-row hidden" id="wjDoneRow">
+                  <div class="nexus-row hidden" id="wjDoneRow" style="flex-wrap:wrap">
+                    <button class="action-btn emerald hidden" id="btnWjResumeInstall" data-i18n="wj.btnResume">▶ Resume &amp; Finish Install</button>
                     <button class="action-btn emerald" id="btnWjOpenInstalled" data-i18n="wj.btnOpenInstalled">▶ Open Wabbajack Profile</button>
                   </div>
                 </div>

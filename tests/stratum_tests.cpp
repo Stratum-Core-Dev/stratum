@@ -4,6 +4,7 @@
 #include "x64_detour.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -11,6 +12,7 @@
 #include <iostream>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -469,6 +471,102 @@ int wmain(int argc, wchar_t** argv) {
     Check(Has(extdNames, L"shared.txt") && Has(extdNames, L"vanilla.txt") && Has(extdNames, L"F4SE_NewCache"),
           "T13: GetFileInformationByHandleEx(FileIdExtdDirectoryInfo / Class 60, Boost.Filesystem) merges virtual dir",
           "entries=" + std::to_string(extdNames.size()));
+
+    // TEST 14: 8-Thread Concurrent Race Stress Test (Create/Write/Rename/Delete/Dir/Read across SRWLocks)
+    {
+        std::atomic<int> raceErrors{0};
+        std::atomic<int> opsCompleted{0};
+        CreateDirectoryW((gameData + L"\\RaceStress").c_str(), nullptr);
+        std::vector<std::thread> workers;
+        for (int tid = 0; tid < 8; ++tid) {
+            workers.emplace_back([&, tid]() {
+                for (int iter = 0; iter < 100; ++iter) {
+                    std::wstring base = gameData + L"\\RaceStress\\t" + std::to_wstring(tid) + L"_" + std::to_wstring(iter);
+                    std::wstring tmp  = base + L".tmp";
+                    std::wstring dst  = base + L".dat";
+                    std::string payload = "RACE_T" + std::to_string(tid) + "_I" + std::to_string(iter);
+                    if (!WriteAllText(tmp, payload)) { raceErrors.fetch_add(1); continue; }
+                    if (!MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING)) { raceErrors.fetch_add(1); continue; }
+                    if (ReadAllText(dst) != payload) { raceErrors.fetch_add(1); }
+                    if (!DeleteFileW(dst.c_str())) { raceErrors.fetch_add(1); }
+                    if ((iter & 7) == 0) {
+                        if (ReadAllText(gameData + L"\\shared.txt") != "FROM_MOD2_HIGH") raceErrors.fetch_add(1);
+                        if (ReadAllText(gameData + L"\\vanilla.txt") != "VANILLA_BASE") raceErrors.fetch_add(1);
+                        auto listing = ListDirFindFirst(gameData + L"\\*");
+                        if (!Has(listing, L"shared.txt")) raceErrors.fetch_add(1);
+                    }
+                    opsCompleted.fetch_add(1);
+                }
+            });
+        }
+        for (auto& w : workers) w.join();
+        Check(raceErrors.load() == 0 && opsCompleted.load() == 800,
+              "T14: 8-thread VFS race stress (800 create/rename/read/delete + concurrent dir/mod reads)",
+              "ops=" + std::to_string(opsCompleted.load()) + " errs=" + std::to_string(raceErrors.load()));
+    }
+
+    // TEST 15: NT-Path Normalization, Extended \\?\ Long-Path (>260 chars), Unicode & Adversarial Path Fuzzer
+    {
+        // T15a: Mixed forward/back slashes, redundant separators, '.' and '..' segments, case insensitivity
+        std::wstring messy1 = gameData + L"/./Sound//Voice\\..\\Voice/Valkyrie/./0001.FUZ";
+        std::wstring messy2 = gameData + L"\\..\\Data\\\\SHARED.TXT";
+        Check(ReadAllText(messy1) == "MOD2_LIP_SYNC_FUZ" && ReadAllText(messy2) == "FROM_MOD2_HIGH",
+              "T15a: Mixed slashes, redundant separators, '.'/'..' & case-insensitive path normalization");
+
+        // T15b: Extended \\?\ long path exceeding MAX_PATH (310+ chars) routed cleanly to Overwrite
+        std::wstring seg(55, L'x');
+        std::wstring curLong = L"\\\\?\\" + gameData;
+        bool longDirsOk = true;
+        for (int depth = 0; depth < 5; ++depth) {
+            curLong += L"\\lp" + std::to_wstring(depth) + L"_" + seg;
+            if (!CreateDirectoryW(curLong.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+                longDirsOk = false;
+            }
+        }
+        std::wstring longFile = curLong + L"\\deep_vfs_payload.txt";
+        bool longWrite = longDirsOk && WriteAllText(longFile, "LONG_PATH_300PLUS_OK");
+        std::string longRead = longWrite ? ReadAllText(longFile) : "";
+        Check(longFile.size() > 300 && longWrite && longRead == "LONG_PATH_300PLUS_OK",
+              "T15b: Extended \\\\?\\ long path (>300 chars) virtualizes cleanly into Overwrite",
+              "len=" + std::to_string(longFile.size()));
+
+        // T15c: Case-insensitive CoW overwrite & delete collision
+        std::wstring caseA = gameData + L"\\CaSe_Fuzz_File.TxT";
+        std::wstring caseB = gameData + L"\\case_fuzz_file.txt";
+        std::wstring caseC = gameData + L"\\CASE_FUZZ_FILE.TXT";
+        bool caseOk = WriteAllText(caseA, "V1") && WriteAllText(caseB, "V2") &&
+                      ReadAllText(caseC) == "V2" && DeleteFileW(caseC.c_str()) != FALSE &&
+                      GetFileAttributesW(caseA.c_str()) == INVALID_FILE_ATTRIBUTES;
+        Check(caseOk, "T15c: Case-insensitive CoW write + delete/whiteout consistency");
+
+        // T15d: Unicode CJK + Cyrillic + spaces + punctuation in isolated Saves
+        std::wstring uniSave = fakeDocs + L"\\Saves\\\x65E5\x672C\x8A9E_\x0422\x0435\x0441\x0442 (Fuzz) #1 [v2].fos";
+        Check(WriteAllText(uniSave, "UNI_CJK_CYR_OK") && ReadAllText(uniSave) == "UNI_CJK_CYR_OK",
+              "T15d: Unicode CJK + Cyrillic + punctuation isolated path routing");
+
+        // T15e: Adversarial / malformed path fuzzer (must never crash or corrupt VFS state)
+        std::vector<std::wstring> fuzzPaths = {
+            gameData + L"\\\\\\///\\\\nonexistent_triple_slash.txt",
+            gameData + L"\\..\\..\\..\\nonexistent_traversal_probe.xyz",
+            gameData + L"\\trailing_dots...",
+            gameData + L"\\wild*card?probe.esp",
+            gameData + L"\\sub\\..\\..\\Data\\..\\.\\nonexistent.nif",
+            L"\\\\?\\" + gameData + L"\\" + std::wstring(280, L'z') + L".bin",
+            gameData + L"\\   \\empty_spaces\\probe.dat"
+        };
+        int fuzzSurvived = 0;
+        for (const auto& fp : fuzzPaths) {
+            DWORD a = GetFileAttributesW(fp.c_str());
+            (void)a;
+            HANDLE hf = CreateFileW(fp.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+            ++fuzzSurvived;
+        }
+        Check(fuzzSurvived == static_cast<int>(fuzzPaths.size()) &&
+              ReadAllText(gameData + L"\\shared.txt") == "FROM_MOD2_HIGH",
+              "T15e: Adversarial NT-path fuzzer (malformed/wildcards/traversal/long misses survived cleanly)",
+              "probes=" + std::to_string(fuzzSurvived));
+    }
 
     std::cout << "\n=== STRATUM VFS v2 TEST SUMMARY: PASS=" << g_pass << " FAIL=" << g_fail << " ===\n";
     return g_fail == 0 ? 0 : 1;

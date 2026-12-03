@@ -1670,9 +1670,24 @@ CollectionAutopilotResult ApplyCollectionAutopilot(const std::wstring& profileDi
         if (DirExistsLocalW(rl)) addRoot(rl);
     }
 
+    // Detect Wabbajack / curated MO2 profiles so Auto-Translate / Auto-Fix NEVER re-sorts layers,
+    // NEVER resurrects disabled -Mod folders or _WabbajackGameRoot\Data, and NEVER overwrites curated plugins.txt!
+    bool isWabbajackCurated = FileExistsLocalW(profileDir + L"\\wabbajack_pkg\\_resolved_modlist.txt") ||
+                              DirExistsLocalW(profileDir + L"\\mods\\_WabbajackGameRoot");
+    if (!isWabbajackCurated && hasManifest) {
+        if (auto* inf = manifest.get("info"); inf && inf->isObject()) {
+            if (auto* src = inf->get("source"); src && src->isString() && ToLowerA(src->asString()) == "wabbajack") {
+                isWabbajackCurated = true;
+            }
+        }
+    }
+
     // Source layer list: start from existing .stratum data layers, plus any installed mod dirs not yet listed
+    // (skip allModDirs on Wabbajack curated profiles so disabled -Mod folders & Stock Game root stay untouched!)
     std::vector<std::wstring> rawSources = curSec.dataLayers;
-    for (const auto& md : allModDirs) rawSources.push_back(md);
+    if (!isWabbajackCurated) {
+        for (const auto& md : allModDirs) rawSources.push_back(md);
+    }
 
     std::wstring patchOverlayLow      = ToLowerW(patchesOut + L"\\CollectionPatches");
     std::wstring ehMirrorLow          = ToLowerW(ehMirrorOverlayDir);
@@ -1729,6 +1744,8 @@ CollectionAutopilotResult ApplyCollectionAutopilot(const std::wstring& profileDi
     for (const auto& lp : rawSources) {
         if (!DirExistsLocalW(lp)) continue;
         std::wstring lowLp = ToLowerW(lp);
+        // Never allow Wabbajack Stock Game root (_WabbajackGameRoot or _WabbajackGameRoot\Data) to leak into Data mod layers!
+        if (lowLp.find(L"\\_wabbajackgameroot") != std::wstring::npos) continue;
         if (lowLp == patchOverlayLow || lowLp == ehMirrorLow || lowLp == ehWinnersLow || lowLp == seScriptsLow ||
             lowLp == lightFlagsLow || lowLp == ba2DoctorLow ||
             lowLp.find(L"\\ba2_offload\\") != std::wstring::npos) continue; // Re-inserted cleanly below!
@@ -2195,39 +2212,52 @@ CollectionAutopilotResult ApplyCollectionAutopilot(const std::wstring& profileDi
     }
 
     // Kahn's topological sort breaking ties by HIGHEST baseScore FIRST (so patches & later mods sit at TOP!)
-    std::vector<bool> visited(n, false);
+    // For Wabbajack / curated MO2 profiles (no Vortex modRules/mods[]), strictly preserve the exact top-to-bottom priority order!
     std::vector<std::wstring> sortedDataLayers;
     sortedDataLayers.reserve(n + 8);
-    for (size_t step = 0; step < n; ++step) {
-        size_t best = n;
-        int bestSc = std::numeric_limits<int>::min();
+    if (isWabbajackCurated) {
         for (size_t i = 0; i < n; ++i) {
-            if (!visited[i] && indeg[i] == 0 && baseScore[i] > bestSc) {
-                bestSc = baseScore[i];
-                best = i;
+            sortedDataLayers.push_back(dataLayers[i]);
+            if (!preservedBa2Offloads.empty()) {
+                auto itOff = preservedBa2Offloads.find(ToLowerW(dataLayers[i]));
+                if (itOff != preservedBa2Offloads.end()) {
+                    for (const auto& offDir : itOff->second) sortedDataLayers.push_back(offDir);
+                }
             }
         }
-        if (best == n) {
+    } else {
+        std::vector<bool> visited(n, false);
+        for (size_t step = 0; step < n; ++step) {
+            size_t best = n;
+            int bestSc = std::numeric_limits<int>::min();
             for (size_t i = 0; i < n; ++i) {
-                if (!visited[i] && baseScore[i] > bestSc) {
+                if (!visited[i] && indeg[i] == 0 && baseScore[i] > bestSc) {
                     bestSc = baseScore[i];
                     best = i;
                 }
             }
-            if (best != n) {
-                res.warnings.push_back("modRules cycle broken deterministically by manifest order at: " + WideToUtf8(BaseNameW(dataLayers[best])));
+            if (best == n) {
+                for (size_t i = 0; i < n; ++i) {
+                    if (!visited[i] && baseScore[i] > bestSc) {
+                        bestSc = baseScore[i];
+                        best = i;
+                    }
+                }
+                if (best != n) {
+                    res.warnings.push_back("modRules cycle broken deterministically by manifest order at: " + WideToUtf8(BaseNameW(dataLayers[best])));
+                }
             }
-        }
-        if (best == n) break;
-        visited[best] = true;
-        sortedDataLayers.push_back(dataLayers[best]);
-        if (!preservedBa2Offloads.empty()) {
-            auto itOff = preservedBa2Offloads.find(ToLowerW(dataLayers[best]));
-            if (itOff != preservedBa2Offloads.end()) {
-                for (const auto& offDir : itOff->second) sortedDataLayers.push_back(offDir);
+            if (best == n) break;
+            visited[best] = true;
+            sortedDataLayers.push_back(dataLayers[best]);
+            if (!preservedBa2Offloads.empty()) {
+                auto itOff = preservedBa2Offloads.find(ToLowerW(dataLayers[best]));
+                if (itOff != preservedBa2Offloads.end()) {
+                    for (const auto& offDir : itOff->second) sortedDataLayers.push_back(offDir);
+                }
             }
+            for (size_t v : adj[best]) indeg[v]--;
         }
-        for (size_t v : adj[best]) indeg[v]--;
     }
 
     // 7. Apply BSDIFF40 .diff binary patches from manifest\patches\ into non-destructive mods_patches\!
@@ -2482,6 +2512,8 @@ CollectionAutopilotResult ApplyCollectionAutopilot(const std::wstring& profileDi
         std::vector<std::string> candidates;
         std::unordered_set<std::string> seenPlug;
         std::unordered_set<std::string> manifestLightPlugs;
+        bool usedCuratedPluginsTxt = false;
+        std::vector<std::string> curatedDisabledPlugins;
         if (const JsonValue* plugsOrderArr = getManifestPluginsArray()) {
             for (const auto& pl : plugsOrderArr->asArray()) {
                 if (!pl.isObject()) continue;
@@ -2506,21 +2538,58 @@ CollectionAutopilotResult ApplyCollectionAutopilot(const std::wstring& profileDi
                 }
             }
         } else {
-            // Fallback for collections without explicit plugins[] list: auto-discover .esm -> .esl -> .esp!
-            std::vector<std::string> esms, esls, esps;
-            for (const auto& kv : winningPluginPath) {
-                if (kVanillaBase.count(kv.first) || basePlugSet.count(kv.first)) continue;
-                std::string bn = WideToUtf8(BaseNameW(kv.second));
-                if (kv.first.ends_with(".esm")) esms.push_back(bn);
-                else if (kv.first.ends_with(".esl")) esls.push_back(bn);
-                else esps.push_back(bn);
+            // Prefer curated Wabbajack / MO2 plugins.txt order if available before falling back to alphabetical auto-discovery!
+            std::string curatedRaw;
+            std::wstring origWjPlugs = appDataDir + L"\\plugins.wabbajack_orig.txt";
+            std::wstring curPlugs    = appDataDir + L"\\plugins.txt";
+            if (FileExistsLocalW(origWjPlugs) && ReadUtf8File(origWjPlugs, curatedRaw) && !curatedRaw.empty()) {
+                usedCuratedPluginsTxt = true;
+            } else if (FileExistsLocalW(curPlugs) && ReadUtf8File(curPlugs, curatedRaw) && !curatedRaw.empty()) {
+                if (curatedRaw.rfind("# Generated automatically by STRATUM Collection Autopilot", 0) != 0) {
+                    usedCuratedPluginsTxt = true;
+                }
             }
-            std::sort(esms.begin(), esms.end());
-            std::sort(esls.begin(), esls.end());
-            std::sort(esps.begin(), esps.end());
-            candidates.insert(candidates.end(), esms.begin(), esms.end());
-            candidates.insert(candidates.end(), esls.begin(), esls.end());
-            candidates.insert(candidates.end(), esps.begin(), esps.end());
+            if (usedCuratedPluginsTxt) {
+                std::istringstream piss(curatedRaw);
+                std::string pline;
+                while (std::getline(piss, pline)) {
+                    pline = TrimA(pline);
+                    if (pline.empty() || pline[0] == '#') continue;
+                    bool en = false;
+                    std::string nm = pline;
+                    if (!nm.empty() && nm[0] == '*') { en = true; nm = TrimA(nm.substr(1)); }
+                    std::string lk = ToLowerA(nm);
+                    if (nm.empty() || kVanillaBase.count(lk) || !seenPlug.insert(lk).second) continue;
+                    auto it = winningPluginPath.find(lk);
+                    if (it != winningPluginPath.end()) {
+                        if (en) candidates.push_back(WideToUtf8(BaseNameW(it->second)));
+                        else    curatedDisabledPlugins.push_back(WideToUtf8(BaseNameW(it->second)));
+                    }
+                }
+                if (!curSec.dataHides.empty() && DirExistsLocalW(ba2DoctorDir)) {
+                    for (const auto& kv : winningPluginPath) {
+                        if (kv.first.rfind("stratumbatch_", 0) == 0 && kv.first.ends_with(".esl") && seenPlug.insert(kv.first).second) {
+                            candidates.push_back(WideToUtf8(BaseNameW(kv.second)));
+                        }
+                    }
+                }
+            } else {
+                // Fallback for collections without explicit plugins[] list: auto-discover .esm -> .esl -> .esp!
+                std::vector<std::string> esms, esls, esps;
+                for (const auto& kv : winningPluginPath) {
+                    if (kVanillaBase.count(kv.first) || basePlugSet.count(kv.first)) continue;
+                    std::string bn = WideToUtf8(BaseNameW(kv.second));
+                    if (kv.first.ends_with(".esm")) esms.push_back(bn);
+                    else if (kv.first.ends_with(".esl")) esls.push_back(bn);
+                    else esps.push_back(bn);
+                }
+                std::sort(esms.begin(), esms.end());
+                std::sort(esls.begin(), esls.end());
+                std::sort(esps.begin(), esps.end());
+                candidates.insert(candidates.end(), esms.begin(), esms.end());
+                candidates.insert(candidates.end(), esls.begin(), esls.end());
+                candidates.insert(candidates.end(), esps.begin(), esps.end());
+            }
         }
 
         // Iterative binary TES4 MAST validation: prune any plugin with a missing master so game NEVER CTDs!
@@ -2560,10 +2629,15 @@ CollectionAutopilotResult ApplyCollectionAutopilot(const std::wstring& profileDi
         // Write plugins.txt + loadorder.txt before StringForwarder so enabled plugin filter is 100% up-to-date
         {
             std::ostringstream ptxt, lo;
-            ptxt << "# Generated automatically by STRATUM Collection Autopilot\r\n";
+            ptxt << (usedCuratedPluginsTxt
+                        ? "# Curated load order preserved by STRATUM\r\n"
+                        : "# Generated automatically by STRATUM Collection Autopilot\r\n");
             for (const auto& c : candidates) {
                 ptxt << "*" << c << "\r\n";
                 lo << c << "\r\n";
+            }
+            for (const auto& dc : curatedDisabledPlugins) {
+                ptxt << dc << "\r\n";
             }
             WriteUtf8File(appDataDir + L"\\plugins.txt", ptxt.str());
             WriteUtf8File(appDataDir + L"\\loadorder.txt", lo.str());

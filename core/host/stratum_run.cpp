@@ -224,6 +224,32 @@ bool ParseProfile(const std::wstring& path, std::vector<RootSpec>& outRoots, boo
             while (!hv.empty() && hv.front() == L'\\') hv.erase(hv.begin());
             while (!hv.empty() && hv.back() == L'\\')  hv.pop_back();
             if (!hv.empty()) cur->hiddenRelLower.insert(std::move(hv));
+        } else if (k == L"hide_file") {
+            std::wstring hfPath = v;
+            bool isAbs = (hfPath.size() >= 2 && hfPath[1] == L':') ||
+                         (hfPath.size() >= 2 && hfPath[0] == L'\\' && hfPath[1] == L'\\');
+            if (!isAbs) {
+                std::wstring baseDir = ParentDirOf(path);
+                if (!baseDir.empty()) hfPath = baseDir + L"\\" + hfPath;
+            }
+            std::string hfRaw;
+            if (ReadFileUtf8WidePath(hfPath, hfRaw)) {
+                if (hfRaw.size() >= 3 && (unsigned char)hfRaw[0] == 0xEF && (unsigned char)hfRaw[1] == 0xBB && (unsigned char)hfRaw[2] == 0xBF) {
+                    hfRaw.erase(0, 3);
+                }
+                std::wstring hfW = Utf8ToWide(hfRaw);
+                std::wistringstream hiss(hfW);
+                std::wstring hln;
+                while (std::getline(hiss, hln)) {
+                    hln = TrimW(hln);
+                    if (hln.empty() || hln[0] == L'#' || hln[0] == L';') continue;
+                    std::wstring hv = ToLowerW(hln);
+                    for (wchar_t& c : hv) if (c == L'/') c = L'\\';
+                    while (!hv.empty() && hv.front() == L'\\') hv.erase(hv.begin());
+                    while (!hv.empty() && hv.back() == L'\\')  hv.pop_back();
+                    if (!hv.empty()) cur->hiddenRelLower.insert(std::move(hv));
+                }
+            }
         }
     }
     flushLayers();

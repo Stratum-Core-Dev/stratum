@@ -84,6 +84,63 @@ std::string ToLowerAscii(std::string s) {
     return s;
 }
 
+// Normalize URL for multi-file grouping (lowercase scheme+host, preserve case-sensitive query/path e.g. Google Drive IDs, strip #fragment & trailing /)
+std::string NormalizeGroupUrlA(const std::string& rawUrl) {
+    std::string s = rawUrl;
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) s.pop_back();
+    size_t hashPos = s.find('#');
+    if (hashPos != std::string::npos) s.resize(hashPos);
+    while (s.size() > 8 && s.back() == '/') s.pop_back();
+    size_t schemePos = s.find("://");
+    if (schemePos != std::string::npos) {
+        size_t hostStart = schemePos + 3;
+        size_t hostEnd = s.find_first_of("/?#", hostStart);
+        if (hostEnd == std::string::npos) hostEnd = s.size();
+        for (size_t i = 0; i < hostEnd; ++i) {
+            if (s[i] >= 'A' && s[i] <= 'Z') s[i] = static_cast<char>(s[i] - 'A' + 'a');
+        }
+    }
+    return s;
+}
+
+std::string ExtractHostLowerA(const std::string& url) {
+    size_t pos = url.find("://");
+    if (pos == std::string::npos) return {};
+    size_t start = pos + 3;
+    size_t end = url.find_first_of("/?#:@", start);
+    if (end == std::string::npos) end = url.size();
+    return ToLowerAscii(url.substr(start, end - start));
+}
+
+// Pure third-party ad/popunder/tracker host blocker (NEVER blocks mod hosts, Google Drive, Mega, GitHub, or Cloudflare challenges)
+bool IsBlockedAdHostA(const std::string& url) {
+    std::string host = ExtractHostLowerA(url);
+    if (host.empty()) return false;
+    static constexpr const char* kBlockedDomains[] = {
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
+        "adnxs.com", "adsrvr.org", "criteo.com", "criteo.net", "pubmatic.com", "rubiconproject.com",
+        "openx.net", "casalemedia.com", "amazon-adsystem.com", "taboola.com", "outbrain.com",
+        "mgid.com", "revcontent.com", "a-ads.com", "coinzilla.com",
+        "exoclick.com", "exosrv.com", "realsrv.com", "tsyndicate.com", "juicyads.com",
+        "trafficjunky.net", "trafficjunky.com", "trafficfactory.biz", "ero-advertising.com",
+        "plugrush.com", "popads.net", "popcash.net", "propellerads.com", "adsterra.com",
+        "highperformanceformat.com", "topcreativeformat.com", "clickadu.com", "hilltopads.net",
+        "ourdream.ai", "chaturbate.com", "stripchat.com", "bongacams.com", "livejasmin.com",
+        "nutaku.net", "nutaku.com", "candy.ai", "kupid.ai", "crushon.ai", "spicychat.ai",
+        "dreamgf.ai", "cam4.com", "camsoda.com", "myfreecams.com"
+    };
+    for (const char* dom : kBlockedDomains) {
+        size_t dl = std::strlen(dom);
+        if (host.size() == dl && host == dom) return true;
+        if (host.size() > dl && host[host.size() - dl - 1] == '.' &&
+            host.compare(host.size() - dl, dl, dom) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::wstring SanitizeDownloadFileNameW(const std::wstring& rawName) {
     size_t sl = rawName.find_last_of(L"\\/");
     std::wstring base = (sl != std::wstring::npos) ? rawName.substr(sl + 1) : rawName;
@@ -102,20 +159,49 @@ std::wstring SanitizeDownloadFileNameW(const std::wstring& rawName) {
     return out;
 }
 
-// Locked helper: match a filename to an item index in g_req.items
+// Locked helper: ranked match of a downloaded filename to an item index in g_req.items
+// Prioritizes undownloaded items on the current URL group and exact matches before loose substrings.
 int MatchItemIndexLocked(const std::string& fileName) {
     std::string fnKey = NormAlnumLow(fileName);
     if (fnKey.size() < 3) return -1;
+
+    std::string curNormUrl;
+    if (g_status.currentIndex >= 0 && g_status.currentIndex < static_cast<int>(g_req.items.size())) {
+        curNormUrl = NormalizeGroupUrlA(g_req.items[static_cast<size_t>(g_status.currentIndex)].url);
+    }
+
+    int bestIdx = -1;
+    int bestScore = 0;
     for (size_t i = 0; i < g_req.items.size(); ++i) {
         const auto& it = g_req.items[i];
         std::string k1 = NormAlnumLow(!it.expectedFilename.empty() ? it.expectedFilename : it.name);
         std::string k2 = NormAlnumLow(it.name);
-        if ((!k1.empty() && (fnKey.find(k1) != std::string::npos || (fnKey.size() >= 6 && k1.find(fnKey) != std::string::npos))) ||
-            (!k2.empty() && (fnKey.find(k2) != std::string::npos || (fnKey.size() >= 6 && k2.find(fnKey) != std::string::npos)))) {
-            return static_cast<int>(i);
+
+        int base = 0;
+        if (!k1.empty() && fnKey == k1) {
+            base = 1000;
+        } else if (!k2.empty() && fnKey == k2) {
+            base = 900;
+        } else if (k1.size() >= 5 && fnKey.find(k1) != std::string::npos) {
+            base = 500 + static_cast<int>(std::min<size_t>(k1.size(), 120));
+        } else if (fnKey.size() >= 6 && !k1.empty() && k1.find(fnKey) != std::string::npos) {
+            base = 400 + static_cast<int>(std::min<size_t>(fnKey.size(), 120));
+        } else if (k2.size() >= 6 && fnKey.find(k2) != std::string::npos) {
+            base = 300 + static_cast<int>(std::min<size_t>(k2.size(), 120));
+        } else if (fnKey.size() >= 6 && !k2.empty() && k2.find(fnKey) != std::string::npos) {
+            base = 200 + static_cast<int>(std::min<size_t>(fnKey.size(), 120));
+        }
+        if (base == 0) continue;
+
+        int total = base;
+        if (!it.downloaded) total += 2000;
+        if (!curNormUrl.empty() && NormalizeGroupUrlA(it.url) == curNormUrl) total += 1000;
+        if (total > bestScore) {
+            bestScore = total;
+            bestIdx = static_cast<int>(i);
         }
     }
-    return -1;
+    return bestIdx;
 }
 
 // Locked helper: recompute summary fields on g_status from g_status.downloads & g_req.items
@@ -360,7 +446,20 @@ public:
                 if (matchedIdx >= 0 && matchedIdx < static_cast<int>(g_req.items.size())) {
                     g_req.items[static_cast<size_t>(matchedIdx)].downloaded = true;
                 } else if (g_status.currentIndex >= 0 && g_status.currentIndex < static_cast<int>(g_req.items.size())) {
-                    g_req.items[static_cast<size_t>(g_status.currentIndex)].downloaded = true;
+                    // For multi-file pages, mark the first still-undownloaded sibling on the current URL group
+                    std::string curNorm = NormalizeGroupUrlA(g_req.items[static_cast<size_t>(g_status.currentIndex)].url);
+                    int fallbackIdx = -1;
+                    for (size_t k = 0; k < g_req.items.size(); ++k) {
+                        if (!g_req.items[k].downloaded && NormalizeGroupUrlA(g_req.items[k].url) == curNorm) {
+                            fallbackIdx = static_cast<int>(k);
+                            break;
+                        }
+                    }
+                    if (fallbackIdx >= 0) {
+                        g_req.items[static_cast<size_t>(fallbackIdx)].downloaded = true;
+                    } else {
+                        g_req.items[static_cast<size_t>(g_status.currentIndex)].downloaded = true;
+                    }
                 }
                 RecomputeSummaryLocked();
             }
@@ -542,7 +641,49 @@ private:
     std::atomic<ULONG> ref_{1};
 };
 
-// ---- Keep target="_blank" download links trapped inside our interceptor window ----
+// ---- Built-in WebView2 Ad & Popunder Network Blocker ----
+class AdBlockResourceHandler final : public ICoreWebView2WebResourceRequestedEventHandler {
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == IID_ICoreWebView2WebResourceRequestedEventHandler) {
+            *ppv = static_cast<ICoreWebView2WebResourceRequestedEventHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = --ref_;
+        if (r == 0) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) override {
+        if (!args || !g_browserEnv) return S_OK;
+        ICoreWebView2WebResourceRequest* req = nullptr;
+        if (SUCCEEDED(args->get_Request(&req)) && req) {
+            LPWSTR uriW = nullptr;
+            if (SUCCEEDED(req->get_Uri(&uriW)) && uriW) {
+                if (IsBlockedAdHostA(stratum::pack::WideToUtf8(uriW))) {
+                    ICoreWebView2WebResourceResponse* resp = nullptr;
+                    if (SUCCEEDED(g_browserEnv->CreateWebResourceResponse(nullptr, 403, L"Blocked", L"Content-Type: text/plain\r\n", &resp)) && resp) {
+                        args->put_Response(resp);
+                        resp->Release();
+                    }
+                }
+                CoTaskMemFree(uriW);
+            }
+            req->Release();
+        }
+        return S_OK;
+    }
+private:
+    std::atomic<ULONG> ref_{1};
+};
+
+// ---- Keep target="_blank" download links trapped inside our interceptor window (and kill ad popunders!) ----
 class NewWindowHandler final : public ICoreWebView2NewWindowRequestedEventHandler {
 public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
@@ -566,7 +707,9 @@ public:
         LPWSTR uri = nullptr;
         if (SUCCEEDED(args->get_Uri(&uri)) && uri && uri[0]) {
             args->put_Handled(TRUE);
-            sender->Navigate(uri);
+            if (!IsBlockedAdHostA(stratum::pack::WideToUtf8(uri))) {
+                sender->Navigate(uri);
+            }
         }
         if (uri) CoTaskMemFree(uri);
         return S_OK;
@@ -641,14 +784,24 @@ public:
                     std::lock_guard<std::mutex> lk(g_mu);
                     int n = static_cast<int>(g_req.items.size());
                     if (n > 0) {
-                        std::string curUrl = g_req.items[static_cast<size_t>(std::clamp(g_status.currentIndex, 0, n - 1))].url;
-                        nextIdx = (g_status.currentIndex + 1) % n;
+                        int cur = std::clamp(g_status.currentIndex, 0, n - 1);
+                        std::string curNorm = NormalizeGroupUrlA(g_req.items[static_cast<size_t>(cur)].url);
+                        int fallbackOtherUrl = (cur + 1) % n;
+                        bool foundOther = false;
+                        nextIdx = fallbackOtherUrl;
                         for (int step = 1; step <= n; ++step) {
-                            int cand = (g_status.currentIndex + step) % n;
-                            if (!g_req.items[static_cast<size_t>(cand)].downloaded && g_req.items[static_cast<size_t>(cand)].url != curUrl) {
+                            int cand = (cur + step) % n;
+                            std::string candNorm = NormalizeGroupUrlA(g_req.items[static_cast<size_t>(cand)].url);
+                            if (candNorm == curNorm) continue;
+                            if (!foundOther) {
+                                fallbackOtherUrl = cand;
+                                foundOther = true;
+                            }
+                            if (!g_req.items[static_cast<size_t>(cand)].downloaded) {
                                 nextIdx = cand;
                                 break;
                             }
+                            nextIdx = fallbackOtherUrl;
                         }
                     }
                 }
@@ -658,7 +811,23 @@ public:
                 {
                     std::lock_guard<std::mutex> lk(g_mu);
                     int n = static_cast<int>(g_req.items.size());
-                    prevIdx = (n > 0) ? ((g_status.currentIndex - 1 + n) % n) : 0;
+                    if (n > 0) {
+                        int cur = std::clamp(g_status.currentIndex, 0, n - 1);
+                        std::string curNorm = NormalizeGroupUrlA(g_req.items[static_cast<size_t>(cur)].url);
+                        prevIdx = (cur - 1 + n) % n;
+                        for (int step = 1; step <= n; ++step) {
+                            int cand = (cur - step + n) % n;
+                            if (NormalizeGroupUrlA(g_req.items[static_cast<size_t>(cand)].url) != curNorm) {
+                                // Jump to first item of that previous URL group
+                                std::string prevNorm = NormalizeGroupUrlA(g_req.items[static_cast<size_t>(cand)].url);
+                                while (cand > 0 && NormalizeGroupUrlA(g_req.items[static_cast<size_t>(cand - 1)].url) == prevNorm) {
+                                    --cand;
+                                }
+                                prevIdx = cand;
+                                break;
+                            }
+                        }
+                    }
                 }
                 NavigateToIndexOnUiThread(prevIdx);
             } else if (cmd.rfind(L"stratum:goto:", 0) == 0) {
@@ -750,6 +919,12 @@ public:
                 dlH->Release();
                 wv4->Release();
             }
+
+            g_browserWv->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+            EventRegistrationToken adTok{};
+            auto* adH = new AdBlockResourceHandler();
+            g_browserWv->add_WebResourceRequested(adH, &adTok);
+            adH->Release();
 
             EventRegistrationToken nwTok{};
             auto* nwH = new NewWindowHandler();
@@ -985,18 +1160,34 @@ std::wstring BuildBrowserAssistantScript(const BrowserSessionRequest& req,
        << "const CFG = " << cfgJson << ";\n"
        << "window.__STRATUM_DL_CFG = CFG;\n"
        << "const isRu = (CFG.lang === 'ru');\n"
-       << "const cur = (CFG.items && CFG.items[CFG.currentIndex]) || { name: '', expectedFilename: '', url: '', instructions: '', downloaded: false };\n"
+       << "const items = Array.isArray(CFG.items) ? CFG.items : [];\n"
+       << "const cur = items[CFG.currentIndex] || { name: '', expectedFilename: '', url: '', instructions: '', downloaded: false };\n"
        << "const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');\n"
-       << "const esc = s => String(s || '').replace(/[&<>\"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));\n"
+       << "const normUrl = u => {\n"
+       << "  const s = String(u || '').trim().replace(/#.*$/, '').replace(/\\/+$/, '');\n"
+       << "  const m = s.match(/^(https?:\\/\\/[^/?#]+)(.*)$/i);\n"
+       << "  return m ? (m[1].toLowerCase() + m[2]) : s.toLowerCase();\n"
+       << "};\n"
        << "const fmtSize = b => (b >= 1073741824 ? (b/1073741824).toFixed(2)+' GB' : (b >= 1048576 ? (b/1048576).toFixed(1)+' MB' : Math.round(b/1024)+' KB'));\n"
        << "const fmtSpd = s10 => (Number(s10 || 0) / 10).toFixed(1) + ' MB/s';\n"
        << "const post = m => { try { window.chrome && window.chrome.webview && window.chrome.webview.postMessage(m); } catch(e){} };\n"
+       << "const destLeaf = String(CFG.destDir || 'manual_mods').split(/[\\\\/]/).filter(Boolean).pop() || 'manual_mods';\n"
+       << "const mk = (tag, cls, txt) => {\n"
+       << "  const el = document.createElement(tag);\n"
+       << "  if (cls) el.className = cls;\n"
+       << "  if (txt !== undefined && txt !== null) el.textContent = String(txt);\n"
+       << "  return el;\n"
+       << "};\n"
        << "\n"
-       << "// 1. Inject styles once\n"
+       << "// Mark Google Drive usercontent virus-scan page for dark-theme contrast fix\n"
+       << "const isGdUserContent = /(^|\\.)drive\\.usercontent\\.google\\.com$/i.test(location.hostname);\n"
+       << "if (isGdUserContent) document.documentElement.setAttribute('data-stratum-gdrive', '1');\n"
+       << "\n"
+       << "// 1. Inject styles once (TrustedTypes-safe, includes LoversLab ad-hiding & Google Drive contrast)\n"
        << "if (!document.getElementById('__stratum_hl_css')) {\n"
        << "  const st = document.createElement('style');\n"
        << "  st.id = '__stratum_hl_css';\n"
-       << "  st.textContent = `\n"
+       << "  const cssTxt = `\n"
        << "    @keyframes __stratumPulse {\n"
        << "      0%,100% { box-shadow: 0 0 0 3px #f6c453, 0 0 22px rgba(246,196,83,0.95); }\n"
        << "      50%     { box-shadow: 0 0 0 6px #ffe38f, 0 0 34px rgba(255,227,143,1); }\n"
@@ -1012,52 +1203,80 @@ std::wstring BuildBrowserAssistantScript(const BrowserSessionRequest& req,
        << "      font: 800 11px/1.2 'Segoe UI',sans-serif; letter-spacing: .04em;\n"
        << "      box-shadow: 0 4px 14px rgba(0,0,0,.55); vertical-align: middle; pointer-events: none;\n"
        << "    }\n"
+       << "    /* Hide ad slots & sticky overlays on external mod hosts */\n"
+       << "    .ipsAdvertisement, [data-role='advertisement'], .ipsAd, ins.adsbygoogle, .adsbygoogle,\n"
+       << "    [id^='google_ads_'], iframe[src*='exoclick'], iframe[src*='juicyads'], iframe[src*='trafficjunky'],\n"
+       << "    iframe[src*='tsyndicate'], iframe[src*='realsrv'], iframe[src*='doubleclick'], iframe[src*='googlesyndication'],\n"
+       << "    a[href*='ourdream.ai'], a[href*='nutaku.'], a[href*='candy.ai'], a[href*='exoclick'], a[href*='juicyads'] {\n"
+       << "      display: none !important; visibility: hidden !important; pointer-events: none !important;\n"
+       << "    }\n"
+       << "    /* Readable dark styling for Google Drive virus-scan confirmation page */\n"
+       << "    html[data-stratum-gdrive='1'], html[data-stratum-gdrive='1'] body {\n"
+       << "      background: #0f172a !important; color: #f1f5f9 !important; font-family: 'Segoe UI', system-ui, sans-serif !important;\n"
+       << "    }\n"
+       << "    html[data-stratum-gdrive='1'] a { color: #7dd3fc !important; }\n"
+       << "    html[data-stratum-gdrive='1'] p, html[data-stratum-gdrive='1'] div, html[data-stratum-gdrive='1'] span {\n"
+       << "      color: #e2e8f0 !important;\n"
+       << "    }\n"
+       << "    html[data-stratum-gdrive='1'] #uc-download-link,\n"
+       << "    html[data-stratum-gdrive='1'] input[type='submit'],\n"
+       << "    html[data-stratum-gdrive='1'] button[type='submit'] {\n"
+       << "      background: linear-gradient(135deg,#f6c453,#d99a26) !important; color: #10141e !important;\n"
+       << "      border: 1px solid #ffe38f !important; border-radius: 8px !important; padding: 10px 20px !important;\n"
+       << "      font: 800 14px/1.2 'Segoe UI',sans-serif !important; cursor: pointer !important;\n"
+       << "    }\n"
        << "    #__stratum_dl_hud {\n"
        << "      position: fixed; top: 0; left: 0; right: 0; height: 56px; z-index: 2147483647;\n"
        << "      background: rgba(9,13,21,0.97); backdrop-filter: blur(12px);\n"
        << "      border-bottom: 1.5px solid rgba(246,196,83,0.58);\n"
-       << "      color: #edf1f8; font: 500 12.5px/1.3 'Segoe UI',system-ui,sans-serif;\n"
+       << "      color: #edf1f8 !important; font: 500 12.5px/1.3 'Segoe UI',system-ui,sans-serif;\n"
        << "      padding: 0 12px; display: flex; align-items: center; gap: 9px;\n"
        << "      box-shadow: 0 6px 24px rgba(0,0,0,0.68); box-sizing: border-box;\n"
        << "    }\n"
        << "    #__stratum_dl_hud * { box-sizing: border-box; }\n"
        << "    #__stratum_dl_hud .sh-badge {\n"
        << "      padding: 3px 8px; border-radius: 6px; font-weight: 800; font-size: 11px; letter-spacing: .06em;\n"
-       << "      background: linear-gradient(135deg,#f6c453,#c9942c); color: #10141e; white-space: nowrap;\n"
+       << "      background: linear-gradient(135deg,#f6c453,#c9942c); color: #10141e !important; white-space: nowrap;\n"
        << "    }\n"
        << "    #__stratum_dl_hud .sh-file {\n"
-       << "      font-family: Consolas,monospace; font-weight: 700; color: #ffd97d;\n"
+       << "      font-family: Consolas,monospace; font-weight: 700; color: #ffd97d !important;\n"
        << "      background: rgba(246,196,83,0.14); border: 1px solid rgba(246,196,83,0.35);\n"
-       << "      padding: 3px 8px; border-radius: 6px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\n"
+       << "      padding: 3px 8px; border-radius: 6px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;\n"
        << "    }\n"
+       << "    #__stratum_dl_hud .sh-grp {\n"
+       << "      padding: 3px 8px; border-radius: 999px; font-weight: 800; font-size: 11px; white-space: nowrap;\n"
+       << "      background: rgba(56,189,248,0.16); border: 1px solid rgba(56,189,248,0.45); color: #7dd3fc !important;\n"
+       << "    }\n"
+       << "    #__stratum_dl_hud .sh-grp.partial { background: rgba(245,158,11,0.22); border-color: rgba(245,158,11,0.75); color: #fcd34d !important; }\n"
+       << "    #__stratum_dl_hud .sh-grp.done { background: rgba(34,197,94,0.20); border-color: rgba(34,197,94,0.65); color: #86efac !important; }\n"
        << "    #__stratum_dl_hud .sh-live {\n"
-       << "      flex: 1 1 200px; display: flex; align-items: center; gap: 8px; min-width: 0;\n"
+       << "      flex: 1 1 180px; display: flex; align-items: center; gap: 8px; min-width: 0;\n"
        << "    }\n"
        << "    #__stratum_dl_hud .sh-pill {\n"
        << "      font-size: 11.5px; font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap;\n"
-       << "      background: rgba(56,189,248,0.16); border: 1px solid rgba(56,189,248,0.45); color: #7dd3fc;\n"
+       << "      background: rgba(56,189,248,0.16); border: 1px solid rgba(56,189,248,0.45); color: #7dd3fc !important;\n"
        << "      overflow: hidden; text-overflow: ellipsis;\n"
        << "    }\n"
-       << "    #__stratum_dl_hud .sh-pill.ok { background: rgba(34,197,94,0.18); border-color: rgba(34,197,94,0.55); color: #86efac; }\n"
-       << "    #__stratum_dl_hud .sh-pill.warn { background: rgba(245,158,11,0.22); border-color: rgba(245,158,11,0.65); color: #fde68a; }\n"
+       << "    #__stratum_dl_hud .sh-pill.ok { background: rgba(34,197,94,0.18); border-color: rgba(34,197,94,0.55); color: #86efac !important; }\n"
+       << "    #__stratum_dl_hud .sh-pill.warn { background: rgba(245,158,11,0.22); border-color: rgba(245,158,11,0.65); color: #fde68a !important; }\n"
        << "    #__stratum_dl_hud .sh-bar { width: 110px; height: 7px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; flex-shrink: 0; }\n"
        << "    #__stratum_dl_hud .sh-bar-fill { height: 100%; background: linear-gradient(90deg,#38bdf8,#f6c453); transition: width .2s; }\n"
        << "    #__stratum_dl_hud .sh-btns { display: flex; gap: 5px; margin-left: auto; align-items: center; flex-shrink: 0; }\n"
        << "    #__stratum_dl_hud button, #__stratum_dl_sidebar button {\n"
-       << "      background: #1b2436; color: #eef3fb; border: 1px solid rgba(255,255,255,0.18);\n"
+       << "      background: #1b2436; color: #eef3fb !important; border: 1px solid rgba(255,255,255,0.18);\n"
        << "      border-radius: 7px; padding: 5px 9px; font: 600 11.5px 'Segoe UI',sans-serif; cursor: pointer;\n"
        << "    }\n"
        << "    #__stratum_dl_hud button:hover, #__stratum_dl_sidebar button:hover { background: #29354d; border-color: #f6c453; }\n"
-       << "    #__stratum_dl_hud button.primary { background: linear-gradient(135deg,#f6c453,#d99a26); color: #10141e; border-color: #ffe38f; font-weight: 800; }\n"
-       << "    #__stratum_dl_hud button.danger, #__stratum_dl_sidebar button.danger { background: rgba(239,68,68,0.2); border-color: rgba(248,113,113,0.55); color: #fecaca; }\n"
+       << "    #__stratum_dl_hud button.primary { background: linear-gradient(135deg,#f6c453,#d99a26); color: #10141e !important; border-color: #ffe38f; font-weight: 800; }\n"
+       << "    #__stratum_dl_hud button.danger, #__stratum_dl_sidebar button.danger { background: rgba(239,68,68,0.2); border-color: rgba(248,113,113,0.55); color: #fecaca !important; }\n"
        << "    #__stratum_dl_hud button.danger:hover, #__stratum_dl_sidebar button.danger:hover { background: rgba(239,68,68,0.42); }\n"
        << "\n"
        << "    /* Left Clickable Mod Queue + Live Download Manager Sidebar */\n"
        << "    #__stratum_dl_sidebar {\n"
-       << "      position: fixed; top: 56px; left: 0; bottom: 0; width: 304px; z-index: 2147483646;\n"
+       << "      position: fixed; top: 56px; left: 0; bottom: 0; width: 312px; z-index: 2147483646;\n"
        << "      background: rgba(10,14,22,0.97); backdrop-filter: blur(14px);\n"
        << "      border-right: 1.5px solid rgba(246,196,83,0.34);\n"
-       << "      color: #e6eef8; font: 500 12px/1.35 'Segoe UI',system-ui,sans-serif;\n"
+       << "      color: #e6eef8 !important; font: 500 12px/1.35 'Segoe UI',system-ui,sans-serif;\n"
        << "      display: flex; flex-direction: column; box-shadow: 6px 0 28px rgba(0,0,0,0.62);\n"
        << "      box-sizing: border-box;\n"
        << "    }\n"
@@ -1065,7 +1284,7 @@ std::wstring BuildBrowserAssistantScript(const BrowserSessionRequest& req,
        << "    #__stratum_dl_sidebar * { box-sizing: border-box; }\n"
        << "    .ssb-sec-head {\n"
        << "      padding: 9px 12px; font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase;\n"
-       << "      color: #f6c453; background: rgba(255,255,255,0.03); border-bottom: 1px solid rgba(255,255,255,0.08);\n"
+       << "      color: #f6c453 !important; background: rgba(255,255,255,0.03); border-bottom: 1px solid rgba(255,255,255,0.08);\n"
        << "      display: flex; justify-content: space-between; align-items: center;\n"
        << "    }\n"
        << "    .ssb-list { flex: 1 1 55%; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 5px; }\n"
@@ -1075,11 +1294,22 @@ std::wstring BuildBrowserAssistantScript(const BrowserSessionRequest& req,
        << "      display: flex; flex-direction: column; gap: 3px; transition: all .15s;\n"
        << "    }\n"
        << "    .ssb-item.active { border-color: #f6c453 !important; background: rgba(246,196,83,0.14) !important; }\n"
-       << "    .ssb-item.done { border-color: rgba(52,211,153,0.45) !important; background: rgba(16,44,34,0.55) !important; }\n"
-       << "    .ssb-item.dl { border-color: rgba(56,189,248,0.55) !important; background: rgba(14,38,58,0.72) !important; }\n"
-       << "    .ssb-item-top { display: flex; align-items: center; gap: 6px; font-weight: 700; color: #f1f5f9; }\n"
-       << "    .ssb-item-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas,monospace; font-size: 11.5px; }\n"
-       << "    .ssb-item-sub { font-size: 10.5px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n"
+       << "    .ssb-item.partial { border-color: #f59e0b !important; background: rgba(245,158,11,0.18) !important; }\n"
+       << "    .ssb-item.done { border-color: rgba(52,211,153,0.48) !important; background: rgba(16,44,34,0.58) !important; }\n"
+       << "    .ssb-item.dl { border-color: rgba(56,189,248,0.62) !important; background: rgba(14,38,58,0.74) !important; }\n"
+       << "    .ssb-item-top { display: flex; align-items: center; gap: 6px; font-weight: 700; color: #f1f5f9 !important; width: 100%; }\n"
+       << "    .ssb-item-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas,monospace; font-size: 11.5px; color: #f1f5f9 !important; }\n"
+       << "    .ssb-cnt {\n"
+       << "      padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 800; flex-shrink: 0;\n"
+       << "      background: rgba(148,163,184,0.20); color: #cbd5e1 !important;\n"
+       << "    }\n"
+       << "    .ssb-cnt.partial { background: rgba(245,158,11,0.34); color: #fde68a !important; }\n"
+       << "    .ssb-cnt.done { background: rgba(34,197,94,0.28); color: #86efac !important; }\n"
+       << "    .ssb-item-sub { font-size: 10.5px; color: #94a3b8 !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; }\n"
+       << "    .ssb-subfiles { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; padding-left: 16px; width: 100%; }\n"
+       << "    .ssb-sf { font-family: Consolas,monospace; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e2e8f0 !important; }\n"
+       << "    .ssb-sf.ok { color: #86efac !important; opacity: 0.88; }\n"
+       << "    .ssb-sf.dl { color: #7dd3fc !important; font-weight: 700; }\n"
        << "    .ssb-dls { flex: 0 1 42%; max-height: 270px; overflow-y: auto; padding: 6px; border-top: 1.5px solid rgba(56,189,248,0.28); display: flex; flex-direction: column; gap: 6px; }\n"
        << "    .ssb-dl-card {\n"
        << "      padding: 7px 9px; border-radius: 8px; background: rgba(16,24,38,0.92);\n"
@@ -1088,17 +1318,41 @@ std::wstring BuildBrowserAssistantScript(const BrowserSessionRequest& req,
        << "    .ssb-dl-card.completed { border-color: rgba(52,211,153,0.45); }\n"
        << "    .ssb-dl-card.cancelled, .ssb-dl-card.interrupted { border-color: rgba(248,113,113,0.35); opacity: 0.72; }\n"
        << "    .ssb-dl-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }\n"
-       << "    .ssb-dl-fn { font-family: Consolas,monospace; font-size: 11px; font-weight: 700; color: #e2e8f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }\n"
-       << "    .ssb-dl-meta { font-size: 10.5px; color: #7dd3fc; font-family: Consolas,monospace; }\n"
+       << "    .ssb-dl-fn { font-family: Consolas,monospace; font-size: 11px; font-weight: 700; color: #e2e8f0 !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }\n"
+       << "    .ssb-dl-meta { font-size: 10.5px; color: #7dd3fc !important; font-family: Consolas,monospace; }\n"
+       << "    .ssb-dl-meta.muted { color: #94a3b8 !important; }\n"
        << "    .ssb-dl-bar { width: 100%; height: 6px; border-radius: 99px; background: rgba(255,255,255,0.10); overflow: hidden; }\n"
        << "    .ssb-dl-bar-fill { height: 100%; background: linear-gradient(90deg,#38bdf8,#34d399); transition: width .2s; }\n"
        << "    .ssb-dl-acts { display: flex; gap: 5px; }\n"
        << "    .ssb-dl-acts button { padding: 3px 7px !important; font-size: 10.5px !important; }\n"
        << "  `;\n"
+       << "  try { st.textContent = cssTxt; } catch(_) { st.appendChild(document.createTextNode(cssTxt)); }\n"
        << "  (document.head || document.documentElement).appendChild(st);\n"
        << "}\n"
        << "\n"
-       << "// 2. Ensure top HUD & left Sidebar containers exist\n"
+       << "// 2. Build URL groups (so pages with 2+ files show one grouped card with Orange partial -> Green done traffic light!)\n"
+       << "const groups = [];\n"
+       << "const groupByKey = new Map();\n"
+       << "items.forEach((it, idx) => {\n"
+       << "  const k = normUrl(it.url) || ('__idx_' + idx);\n"
+       << "  let g = groupByKey.get(k);\n"
+       << "  if (!g) {\n"
+       << "    g = { key: k, firstIdx: idx, entries: [], doneCount: 0, isActive: false };\n"
+       << "    groupByKey.set(k, g);\n"
+       << "    groups.push(g);\n"
+       << "  }\n"
+       << "  g.entries.push({ it, idx });\n"
+       << "  if (it.downloaded) g.doneCount++;\n"
+       << "  if (idx === CFG.currentIndex) g.isActive = true;\n"
+       << "});\n"
+       << "const curKey = normUrl(cur.url);\n"
+       << "const curGroup = groupByKey.get(curKey) || { key: curKey, entries: [{ it: cur, idx: CFG.currentIndex }], doneCount: cur.downloaded ? 1 : 0, isActive: true };\n"
+       << "const sameUrlMissing = curGroup.entries.filter(e => !e.it.downloaded).map(e => e.it);\n"
+       << "const wantNames = sameUrlMissing.length > 0\n"
+       << "  ? sameUrlMissing.map(x => x.expectedFilename || x.name)\n"
+       << "  : curGroup.entries.map(e => e.it.expectedFilename || e.it.name);\n"
+       << "\n"
+       << "// 3. Ensure top HUD & left Sidebar containers exist\n"
        << "let hud = document.getElementById('__stratum_dl_hud');\n"
        << "if (!hud) {\n"
        << "  hud = document.createElement('div');\n"
@@ -1114,81 +1368,155 @@ std::wstring BuildBrowserAssistantScript(const BrowserSessionRequest& req,
        << "sb.classList.toggle('collapsed', !CFG.sidebarOpen);\n"
        << "if (document.body) {\n"
        << "  document.body.style.paddingTop = '60px';\n"
-       << "  document.body.style.paddingLeft = CFG.sidebarOpen ? '308px' : '0px';\n"
+       << "  document.body.style.paddingLeft = CFG.sidebarOpen ? '316px' : '0px';\n"
        << "}\n"
        << "\n"
-       << "// 3. Render Top HUD (with live active progress, speed MB/s, quick Pause/Cancel, anti-duplicate notice)\n"
-       << "const sameUrlMissing = (CFG.items || []).filter(x => x.url === cur.url && !x.downloaded);\n"
-       << "const wantNames = sameUrlMissing.length > 0 ? sameUrlMissing.map(x => x.expectedFilename || x.name) : [cur.expectedFilename || cur.name];\n"
+       << "// 4. Render Top HUD using 100% pure DOM APIs (ZERO innerHTML — TrustedTypes-safe on Google Drive!)\n"
        << "const activeDl = (CFG.downloads || []).slice().reverse().find(d => d.state === 'active' || d.state === 'paused');\n"
-       << "let liveHtml = '';\n"
+       << "const hudFrag = document.createDocumentFragment();\n"
+       << "const bSb = mk('button', '', '📋 ' + CFG.downloadedCount + '/' + Math.max(1, CFG.totalItems));\n"
+       << "bSb.title = isRu ? 'Список модов и загрузки' : 'Mod queue & downloads';\n"
+       << "bSb.onclick = () => post('stratum:togglesidebar');\n"
+       << "hudFrag.appendChild(bSb);\n"
+       << "hudFrag.appendChild(mk('span', 'sh-badge', 'STRATUM'));\n"
+       << "if (curGroup.entries.length > 1) {\n"
+       << "  const gDone = curGroup.doneCount, gTot = curGroup.entries.length;\n"
+       << "  const gCls = 'sh-grp' + (gDone === gTot ? ' done' : (gDone > 0 ? ' partial' : ''));\n"
+       << "  const gIc = gDone === gTot ? '✅' : (gDone > 0 ? '🟠' : '📦');\n"
+       << "  const gEl = mk('span', gCls, gIc + ' ' + gDone + '/' + gTot + (isRu ? ' на стр.' : ' on page'));\n"
+       << "  gEl.title = curGroup.entries.map(e => (e.it.downloaded ? '✅ ' : '○ ') + (e.it.expectedFilename || e.it.name)).join('\\n');\n"
+       << "  hudFrag.appendChild(gEl);\n"
+       << "}\n"
+       << "const fileTxt = wantNames.slice(0, 2).join(' • ') + (wantNames.length > 2 ? (' +' + (wantNames.length - 2)) : '');\n"
+       << "const fileEl = mk('span', 'sh-file', fileTxt);\n"
+       << "fileEl.title = wantNames.join(' • ');\n"
+       << "hudFrag.appendChild(fileEl);\n"
+       << "const liveDiv = mk('div', 'sh-live');\n"
        << "if (CFG.notice && CFG.notice.startsWith('duplicate:')) {\n"
        << "  const dupFn = CFG.notice.slice(10);\n"
-       << "  liveHtml = `<span class=\"sh-pill warn\">⚠ ${isRu ? 'Дубликат отменён (уже качается)' : 'Duplicate blocked'}: ${esc(dupFn)}</span>`;\n"
+       << "  liveDiv.appendChild(mk('span', 'sh-pill warn', '⚠ ' + (isRu ? 'Дубликат отменён (уже качается): ' : 'Duplicate blocked: ') + dupFn));\n"
        << "} else if (activeDl) {\n"
        << "  const pct = activeDl.totalBytes > 0 ? Math.min(100, Math.round(activeDl.bytesReceived * 100 / activeDl.totalBytes)) : 0;\n"
        << "  const szTxt = activeDl.totalBytes > 0 ? (fmtSize(activeDl.bytesReceived) + ' / ' + fmtSize(activeDl.totalBytes) + ' (' + pct + '%)') : fmtSize(activeDl.bytesReceived);\n"
        << "  const spTxt = activeDl.state === 'paused' ? (isRu ? 'ПАУЗА' : 'PAUSED') : fmtSpd(activeDl.speedMBs10);\n"
-       << "  liveHtml = `\n"
-       << "    <span class=\"sh-pill\">⬇ ${esc(activeDl.fileName)} • ${szTxt} • ${spTxt}</span>\n"
-       << "    <div class=\"sh-bar\"><div class=\"sh-bar-fill\" style=\"width:${Math.max(pct, 4)}%\"></div></div>\n"
-       << "    <button id=\"__sh_hud_pr\" title=\"Pause/Resume\">${activeDl.state === 'paused' ? '▶' : '⏸'}</button>\n"
-       << "    <button id=\"__sh_hud_can\" class=\"danger\" title=\"${isRu ? 'Отменить загрузку' : 'Cancel download'}\">✕</button>\n"
-       << "  `;\n"
+       << "  liveDiv.appendChild(mk('span', 'sh-pill', '⬇ ' + activeDl.fileName + ' • ' + szTxt + ' • ' + spTxt));\n"
+       << "  const bar = mk('div', 'sh-bar');\n"
+       << "  const fill = mk('div', 'sh-bar-fill');\n"
+       << "  fill.style.width = Math.max(pct, 4) + '%';\n"
+       << "  bar.appendChild(fill);\n"
+       << "  liveDiv.appendChild(bar);\n"
+       << "  const bPr = mk('button', '', activeDl.state === 'paused' ? '▶' : '⏸');\n"
+       << "  bPr.title = 'Pause/Resume';\n"
+       << "  bPr.onclick = () => post((activeDl.state === 'paused' ? 'stratum:dlresume:' : 'stratum:dlpause:') + activeDl.id);\n"
+       << "  liveDiv.appendChild(bPr);\n"
+       << "  const bCn = mk('button', 'danger', '✕');\n"
+       << "  bCn.title = isRu ? 'Отменить загрузку' : 'Cancel download';\n"
+       << "  bCn.onclick = () => post('stratum:dlcancel:' + activeDl.id);\n"
+       << "  liveDiv.appendChild(bCn);\n"
        << "} else if (CFG.notice && CFG.notice.startsWith('completed:')) {\n"
-       << "  liveHtml = `<span class=\"sh-pill ok\">✅ ${isRu ? 'Сохранено в manual_mods' : 'Saved to manual_mods'}: ${esc(CFG.notice.slice(10))}</span>`;\n"
+       << "  const doneFn = CFG.notice.slice(10);\n"
+       << "  const remTxt = (curGroup.entries.length > 1 && sameUrlMissing.length > 0)\n"
+       << "    ? (isRu ? (' • Осталось ещё ' + sameUrlMissing.length + ' на этой стр.!') : (' • ' + sameUrlMissing.length + ' more on this page!'))\n"
+       << "    : '';\n"
+       << "  liveDiv.appendChild(mk('span', remTxt ? 'sh-pill warn' : 'sh-pill ok', (remTxt ? '🟠 ' : '✅ ') + (isRu ? 'Сохранено в ' : 'Saved to ') + destLeaf + ': ' + doneFn + remTxt));\n"
        << "} else if (CFG.notice && CFG.notice.startsWith('cancelled:')) {\n"
-       << "  liveHtml = `<span class=\"sh-pill warn\">✕ ${isRu ? 'Загрузка отменена' : 'Cancelled'}: ${esc(CFG.notice.slice(10))}</span>`;\n"
+       << "  liveDiv.appendChild(mk('span', 'sh-pill warn', '✕ ' + (isRu ? 'Загрузка отменена: ' : 'Cancelled: ') + CFG.notice.slice(10)));\n"
        << "} else {\n"
-       << "  const tip = cur.instructions ? cur.instructions : (isRu ? 'Сохраняется авто в manual_mods\\\\ • Выберите мод слева или жмите «Следующий ▶»' : 'Auto-saves to manual_mods\\\\ • Click any mod on the left or Next ▶');\n"
-       << "  liveHtml = `<span class=\"sh-pill\" title=\"${esc(tip)}\">🎯 ${esc(tip)}</span>`;\n"
+       << "  const tip = cur.instructions ? cur.instructions : (isRu ? ('Сохраняется авто в ' + destLeaf + '\\\\ • Выберите мод слева или жмите «Следующий ▶»') : ('Auto-saves to ' + destLeaf + '\\\\ • Click any mod on the left or Next ▶'));\n"
+       << "  const pEl = mk('span', 'sh-pill', '🎯 ' + tip);\n"
+       << "  pEl.title = tip;\n"
+       << "  liveDiv.appendChild(pEl);\n"
        << "}\n"
-       << "hud.innerHTML = `\n"
-       << "  <button id=\"__sh_sb\" title=\"${isRu ? 'Список модов и загрузки' : 'Mod queue & downloads'}\">📋 ${CFG.downloadedCount}/${Math.max(1, CFG.totalItems)}</button>\n"
-       << "  <span class=\"sh-badge\">STRATUM</span>\n"
-       << "  <span class=\"sh-file\" title=\"${esc(wantNames.join(' • '))}\">${esc(wantNames.slice(0,2).join(' • '))}${wantNames.length > 2 ? ' +' + (wantNames.length - 2) : ''}</span>\n"
-       << "  <div class=\"sh-live\">${liveHtml}</div>\n"
-       << "  <div class=\"sh-btns\">\n"
-       << "    <button id=\"__sh_back\" title=\"Back\">←</button>\n"
-       << "    <button id=\"__sh_prev\">◀</button>\n"
-       << "    <button id=\"__sh_next\" class=\"primary\">${isRu ? 'Следующий ▶' : 'Next ▶'}</button>\n"
-       << "    <button id=\"__sh_dir\" title=\"manual_mods\">📂</button>\n"
-       << "    <button id=\"__sh_close\" title=\"Close\">✕</button>\n"
-       << "  </div>`;\n"
-       << "hud.querySelector('#__sh_sb').onclick    = () => post('stratum:togglesidebar');\n"
-       << "hud.querySelector('#__sh_back').onclick  = () => post('stratum:back');\n"
-       << "hud.querySelector('#__sh_prev').onclick  = () => post('stratum:prev');\n"
-       << "hud.querySelector('#__sh_next').onclick  = () => post('stratum:next');\n"
-       << "hud.querySelector('#__sh_dir').onclick   = () => post('stratum:openfolder');\n"
-       << "hud.querySelector('#__sh_close').onclick = () => post('stratum:close');\n"
-       << "if (activeDl) {\n"
-       << "  const bPr = hud.querySelector('#__sh_hud_pr');\n"
-       << "  if (bPr) bPr.onclick = () => post((activeDl.state === 'paused' ? 'stratum:dlresume:' : 'stratum:dlpause:') + activeDl.id);\n"
-       << "  const bCn = hud.querySelector('#__sh_hud_can');\n"
-       << "  if (bCn) bCn.onclick = () => post('stratum:dlcancel:' + activeDl.id);\n"
-       << "}\n"
+       << "hudFrag.appendChild(liveDiv);\n"
+       << "const btns = mk('div', 'sh-btns');\n"
+       << "const bBack = mk('button', '', '←'); bBack.title = 'Back'; bBack.onclick = () => post('stratum:back'); btns.appendChild(bBack);\n"
+       << "const bPrev = mk('button', '', '◀'); bPrev.title = isRu ? 'Предыдущая страница' : 'Previous page'; bPrev.onclick = () => post('stratum:prev'); btns.appendChild(bPrev);\n"
+       << "const bNext = mk('button', 'primary', isRu ? 'Следующий ▶' : 'Next ▶'); bNext.onclick = () => post('stratum:next'); btns.appendChild(bNext);\n"
+       << "const bDir  = mk('button', '', '📂'); bDir.title = CFG.destDir || destLeaf; bDir.onclick = () => post('stratum:openfolder'); btns.appendChild(bDir);\n"
+       << "const bCls  = mk('button', '', '✕'); bCls.title = 'Close'; bCls.onclick = () => post('stratum:close'); btns.appendChild(bCls);\n"
+       << "hudFrag.appendChild(btns);\n"
+       << "hud.replaceChildren(hudFrag);\n"
        << "\n"
-       << "// 4. Render Left Sidebar (preserving scroll position during live speed ticks!)\n"
-       << "const prevListScroll = (sb.querySelector('.ssb-list') || {}).scrollTop || 0;\n"
-       << "const prevDlScroll   = (sb.querySelector('.ssb-dls') || {}).scrollTop || 0;\n"
+       << "// 5. Render Left Sidebar (100% pure DOM + Multi-File Orange/Green Traffic Light + Scroll Lock & Auto-Center)\n"
+       << "const prevListEl = sb.querySelector('.ssb-list');\n"
+       << "const prevDlEl   = sb.querySelector('.ssb-dls');\n"
+       << "const prevListScroll = prevListEl ? prevListEl.scrollTop : 0;\n"
+       << "const prevDlScroll   = prevDlEl ? prevDlEl.scrollTop : 0;\n"
        << "const activeByIdx = {};\n"
        << "(CFG.downloads || []).forEach(d => { if ((d.state === 'active' || d.state === 'paused') && d.matchedItemIndex >= 0) activeByIdx[d.matchedItemIndex] = d; });\n"
-       << "let itemsHtml = '';\n"
-       << "(CFG.items || []).forEach((it, idx) => {\n"
-       << "  const dl = activeByIdx[idx];\n"
-       << "  const cls = 'ssb-item' + (idx === CFG.currentIndex ? ' active' : '') + (it.downloaded ? ' done' : (dl ? ' dl' : ''));\n"
-       << "  const ic = it.downloaded ? '✅' : (dl ? '⬇' : (idx === CFG.currentIndex ? '🎯' : '○'));\n"
-       << "  let sub = it.instructions || it.url.replace(/^https?:\\/\\/(www\\.)?/, '').slice(0, 44);\n"
-       << "  if (dl) {\n"
-       << "    const p = dl.totalBytes > 0 ? Math.min(100, Math.round(dl.bytesReceived * 100 / dl.totalBytes)) : 0;\n"
-       << "    sub = `${fmtSize(dl.bytesReceived)}${dl.totalBytes > 0 ? ' / ' + fmtSize(dl.totalBytes) + ' (' + p + '%)' : ''} • ${dl.state === 'paused' ? (isRu ? 'ПАУЗА' : 'PAUSED') : fmtSpd(dl.speedMBs10)}`;\n"
+       << "const sbFrag = document.createDocumentFragment();\n"
+       << "const hMods = mk('div', 'ssb-sec-head');\n"
+       << "hMods.appendChild(mk('span', '', isRu ? '📋 Нужные файлы' : '📋 Required Mods'));\n"
+       << "hMods.appendChild(mk('span', '', CFG.downloadedCount + ' / ' + CFG.totalItems));\n"
+       << "sbFrag.appendChild(hMods);\n"
+       << "const listDiv = mk('div', 'ssb-list');\n"
+       << "let activeCardEl = null;\n"
+       << "groups.forEach(g => {\n"
+       << "  const tot = g.entries.length;\n"
+       << "  const done = g.doneCount;\n"
+       << "  const allDone = (done === tot);\n"
+       << "  const partial = (done > 0 && done < tot);\n"
+       << "  const grpDlEntry = g.entries.find(e => !!activeByIdx[e.idx]);\n"
+       << "  const grpDl = grpDlEntry ? activeByIdx[grpDlEntry.idx] : null;\n"
+       << "  let cls = 'ssb-item';\n"
+       << "  if (g.isActive) cls += ' active';\n"
+       << "  if (allDone) cls += ' done';\n"
+       << "  else if (partial) cls += ' partial';\n"
+       << "  else if (grpDl) cls += ' dl';\n"
+       << "  const ic = allDone ? '✅' : (partial ? '🟠' : (grpDl ? '⬇' : (g.isActive ? '🎯' : '○')));\n"
+       << "  const firstPending = g.entries.find(e => !e.it.downloaded) || g.entries[0];\n"
+       << "  const card = mk('button', cls);\n"
+       << "  card.onclick = () => post('stratum:goto:' + firstPending.idx);\n"
+       << "  if (g.isActive) activeCardEl = card;\n"
+       << "  const topRow = mk('div', 'ssb-item-top');\n"
+       << "  topRow.appendChild(mk('span', '', ic));\n"
+       << "  const titleTxt = firstPending.it.expectedFilename || firstPending.it.name;\n"
+       << "  const nmEl = mk('span', 'ssb-item-name', titleTxt);\n"
+       << "  nmEl.title = g.entries.map(e => e.it.expectedFilename || e.it.name).join(' • ');\n"
+       << "  topRow.appendChild(nmEl);\n"
+       << "  if (tot > 1) {\n"
+       << "    const cntCls = 'ssb-cnt' + (allDone ? ' done' : (partial ? ' partial' : ''));\n"
+       << "    topRow.appendChild(mk('span', cntCls, done + '/' + tot));\n"
        << "  }\n"
-       << "  itemsHtml += `<button class=\"${cls}\" data-goto=\"${idx}\"><div class=\"ssb-item-top\"><span>${ic}</span><span class=\"ssb-item-name\" title=\"${esc(it.expectedFilename || it.name)}\">${esc(it.expectedFilename || it.name)}</span></div><div class=\"ssb-item-sub\">${esc(sub)}</div></button>`;\n"
+       << "  card.appendChild(topRow);\n"
+       << "  if (tot === 1) {\n"
+       << "    const e0 = g.entries[0];\n"
+       << "    let sub = e0.it.instructions || String(e0.it.url || '').replace(/^https?:\\/\\/(www\\.)?/, '').slice(0, 44);\n"
+       << "    if (grpDl) {\n"
+       << "      const p = grpDl.totalBytes > 0 ? Math.min(100, Math.round(grpDl.bytesReceived * 100 / grpDl.totalBytes)) : 0;\n"
+       << "      sub = fmtSize(grpDl.bytesReceived) + (grpDl.totalBytes > 0 ? (' / ' + fmtSize(grpDl.totalBytes) + ' (' + p + '%)') : '') + ' • ' + (grpDl.state === 'paused' ? (isRu ? 'ПАУЗА' : 'PAUSED') : fmtSpd(grpDl.speedMBs10));\n"
+       << "    }\n"
+       << "    card.appendChild(mk('div', 'ssb-item-sub', sub));\n"
+       << "  } else {\n"
+       << "    const sfWrap = mk('div', 'ssb-subfiles');\n"
+       << "    g.entries.forEach(e => {\n"
+       << "      const d = activeByIdx[e.idx];\n"
+       << "      const fn = e.it.expectedFilename || e.it.name;\n"
+       << "      let line = (e.it.downloaded ? '✅ ' : (d ? '⬇ ' : '○ ')) + fn;\n"
+       << "      if (d) {\n"
+       << "        const p = d.totalBytes > 0 ? Math.min(100, Math.round(d.bytesReceived * 100 / d.totalBytes)) : 0;\n"
+       << "        line += ' (' + p + '% • ' + fmtSpd(d.speedMBs10) + ')';\n"
+       << "      }\n"
+       << "      const sfEl = mk('div', 'ssb-sf' + (e.it.downloaded ? ' ok' : (d ? ' dl' : '')), line);\n"
+       << "      sfEl.title = fn;\n"
+       << "      sfWrap.appendChild(sfEl);\n"
+       << "    });\n"
+       << "    card.appendChild(sfWrap);\n"
+       << "  }\n"
+       << "  listDiv.appendChild(card);\n"
        << "});\n"
+       << "sbFrag.appendChild(listDiv);\n"
+       << "\n"
        << "const dlsRev = (CFG.downloads || []).slice().reverse();\n"
-       << "let dlsHtml = '';\n"
+       << "const hDls = mk('div', 'ssb-sec-head');\n"
+       << "hDls.appendChild(mk('span', '', isRu ? '⬇ Загрузки' : '⬇ Downloads'));\n"
+       << "hDls.appendChild(mk('span', '', dlsRev.filter(d => d.state === 'active').length + ' ' + (isRu ? 'акт.' : 'active')));\n"
+       << "sbFrag.appendChild(hDls);\n"
+       << "const dlsDiv = mk('div', 'ssb-dls');\n"
        << "if (!dlsRev.length) {\n"
-       << "  dlsHtml = `<div style=\"padding:10px;color:#64748b;font-size:11px;text-align:center\">${isRu ? 'Нажмите на подсвеченную кнопку скачивания — прогресс и скорость появятся здесь.' : 'Click a highlighted download button — progress & speed will appear here.'}</div>`;\n"
+       << "  const empty = mk('div', '', isRu ? 'Нажмите на подсвеченную кнопку скачивания — прогресс и скорость появятся здесь.' : 'Click a highlighted download button — progress & speed will appear here.');\n"
+       << "  empty.style.cssText = 'padding:10px;color:#64748b;font-size:11px;text-align:center;';\n"
+       << "  dlsDiv.appendChild(empty);\n"
        << "} else {\n"
        << "  dlsRev.slice(0, 12).forEach(d => {\n"
        << "    const pct = d.state === 'completed' ? 100 : (d.totalBytes > 0 ? Math.min(100, Math.round(d.bytesReceived * 100 / d.totalBytes)) : 0);\n"
@@ -1196,64 +1524,126 @@ std::wstring BuildBrowserAssistantScript(const BrowserSessionRequest& req,
        << "      : (d.state === 'cancelled' ? (isRu ? '✕ Отменено' : '✕ Cancelled')\n"
        << "      : (d.state === 'paused' ? (isRu ? '⏸ Пауза' : '⏸ Paused')\n"
        << "      : (d.state === 'interrupted' ? (isRu ? '⚠ Прервано' : '⚠ Interrupted')\n"
-       << "      : `${fmtSpd(d.speedMBs10)} • ${pct}%`)));\n"
-       << "    const acts = (d.state === 'active' || d.state === 'paused')\n"
-       << "      ? `<div class=\"ssb-dl-acts\"><button data-dl-pr=\"${d.id}\" data-dl-st=\"${d.state}\">${d.state === 'paused' ? (isRu ? '▶ Продолжить' : '▶ Resume') : (isRu ? '⏸ Пауза' : '⏸ Pause')}</button><button class=\"danger\" data-dl-can=\"${d.id}\">${isRu ? '✕ Отменить' : '✕ Cancel'}</button></div>`\n"
-       << "      : '';\n"
-       << "    dlsHtml += `<div class=\"ssb-dl-card ${d.state}\"><div class=\"ssb-dl-row\"><span class=\"ssb-dl-fn\" title=\"${esc(d.fileName)}\">${esc(d.fileName)}</span><span class=\"ssb-dl-meta\">${stTxt}</span></div><div class=\"ssb-dl-bar\"><div class=\"ssb-dl-bar-fill\" style=\"width:${pct}%\"></div></div><div class=\"ssb-dl-row\"><span class=\"ssb-dl-meta\" style=\"color:#94a3b8\">${fmtSize(d.bytesReceived)}${d.totalBytes > 0 ? ' / ' + fmtSize(d.totalBytes) : ''}</span>${acts}</div></div>`;\n"
+       << "      : (fmtSpd(d.speedMBs10) + ' • ' + pct + '%'))));\n"
+       << "    const dc = mk('div', 'ssb-dl-card ' + d.state);\n"
+       << "    const r1 = mk('div', 'ssb-dl-row');\n"
+       << "    const fnEl = mk('span', 'ssb-dl-fn', d.fileName); fnEl.title = d.fileName;\n"
+       << "    r1.appendChild(fnEl);\n"
+       << "    r1.appendChild(mk('span', 'ssb-dl-meta', stTxt));\n"
+       << "    dc.appendChild(r1);\n"
+       << "    const bar = mk('div', 'ssb-dl-bar');\n"
+       << "    const fill = mk('div', 'ssb-dl-bar-fill'); fill.style.width = pct + '%';\n"
+       << "    bar.appendChild(fill); dc.appendChild(bar);\n"
+       << "    const r2 = mk('div', 'ssb-dl-row');\n"
+       << "    r2.appendChild(mk('span', 'ssb-dl-meta muted', fmtSize(d.bytesReceived) + (d.totalBytes > 0 ? (' / ' + fmtSize(d.totalBytes)) : '')));\n"
+       << "    if (d.state === 'active' || d.state === 'paused') {\n"
+       << "      const acts = mk('div', 'ssb-dl-acts');\n"
+       << "      const bP = mk('button', '', d.state === 'paused' ? (isRu ? '▶ Продолжить' : '▶ Resume') : (isRu ? '⏸ Пауза' : '⏸ Pause'));\n"
+       << "      bP.onclick = () => post((d.state === 'paused' ? 'stratum:dlresume:' : 'stratum:dlpause:') + d.id);\n"
+       << "      const bC = mk('button', 'danger', isRu ? '✕ Отменить' : '✕ Cancel');\n"
+       << "      bC.onclick = () => post('stratum:dlcancel:' + d.id);\n"
+       << "      acts.appendChild(bP); acts.appendChild(bC); r2.appendChild(acts);\n"
+       << "    }\n"
+       << "    dc.appendChild(r2);\n"
+       << "    dlsDiv.appendChild(dc);\n"
        << "  });\n"
        << "}\n"
-       << "sb.innerHTML = `\n"
-       << "  <div class=\"ssb-sec-head\"><span>${isRu ? '📋 Нужные файлы' : '📋 Required Mods'}</span><span>${CFG.downloadedCount} / ${CFG.totalItems}</span></div>\n"
-       << "  <div class=\"ssb-list\">${itemsHtml}</div>\n"
-       << "  <div class=\"ssb-sec-head\"><span>${isRu ? '⬇ Загрузки' : '⬇ Downloads'}</span><span>${dlsRev.filter(d => d.state === 'active').length} ${isRu ? 'акт.' : 'active'}</span></div>\n"
-       << "  <div class=\"ssb-dls\">${dlsHtml}</div>`;\n"
-       << "const listEl = sb.querySelector('.ssb-list'); if (listEl) listEl.scrollTop = prevListScroll;\n"
-       << "const dlsEl  = sb.querySelector('.ssb-dls');  if (dlsEl)  dlsEl.scrollTop  = prevDlScroll;\n"
-       << "sb.querySelectorAll('[data-goto]').forEach(b => { b.onclick = () => post('stratum:goto:' + b.dataset.goto); });\n"
-       << "sb.querySelectorAll('[data-dl-can]').forEach(b => { b.onclick = () => post('stratum:dlcancel:' + b.dataset.dlCan); });\n"
-       << "sb.querySelectorAll('[data-dl-pr]').forEach(b => { b.onclick = () => post((b.dataset.dlSt === 'paused' ? 'stratum:dlresume:' : 'stratum:dlpause:') + b.dataset.dlPr); });\n"
+       << "sbFrag.appendChild(dlsDiv);\n"
+       << "sb.replaceChildren(sbFrag);\n"
        << "\n"
-       << "// 5. Smart Visual Click-Target Highlighter (only re-runs when URL or target keys change, or DOM mutates)\n"
+       << "// Auto-center active card on page load / group change; preserve scroll position on live MB/s updates!\n"
+       << "if (window.__STRATUM_LAST_CENTERED_GRP !== curGroup.key) {\n"
+       << "  window.__STRATUM_LAST_CENTERED_GRP = curGroup.key;\n"
+       << "  if (activeCardEl) {\n"
+       << "    try { activeCardEl.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch(_) { activeCardEl.scrollIntoView({ block: 'center' }); }\n"
+       << "  }\n"
+       << "} else {\n"
+       << "  listDiv.scrollTop = prevListScroll;\n"
+       << "}\n"
+       << "dlsDiv.scrollTop = prevDlScroll;\n"
+       << "\n"
+       << "// 6. Smart Ranked Click-Target Highlighter (ignores Get Support & foreign translations unless explicitly requested!)\n"
        << "function runHighlight() {\n"
        << "  document.querySelectorAll('[data-stratum-hl]').forEach(el => el.removeAttribute('data-stratum-hl'));\n"
        << "  document.querySelectorAll('.__stratum_tag').forEach(el => el.remove());\n"
-       << "  const keys = wantNames.map(n => norm(n.replace(/\\.(7z|zip|rar)$/i, ''))).filter(k => k.length >= 3);\n"
-       << "  const markEl = (el, label) => {\n"
+       << "  const IGNORE_RE = /\\b(get\\s+support|support\\s+topic|report(\\s+file)?|comment|review|follow|sign\\s*in|log\\s*in|register|changelog|share|quote|reply|cancel|close)\\b/i;\n"
+       << "  const PENALTY_WORDS = ['spanish','espanol','french','francais','german','deutsch','russian','chinese','japanese','korean','polish','italian','portuguese','brazilian','turkish','czech','translation','traduccion','traduction','ubersetzung','traduzione','patch','hotfix','addon','optional','lite','lowres','1k','2k','4k'];\n"
+       << "  const isVisible = el => {\n"
        << "    if (!el || el.closest('#__stratum_dl_hud') || el.closest('#__stratum_dl_sidebar')) return false;\n"
+       << "    const st = window.getComputedStyle(el);\n"
+       << "    if (!st || st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;\n"
+       << "    const r = el.getBoundingClientRect();\n"
+       << "    return r.width > 4 && r.height > 4;\n"
+       << "  };\n"
+       << "  const markEl = (el, label) => {\n"
+       << "    if (!isVisible(el)) return false;\n"
        << "    el.setAttribute('data-stratum-hl', '1');\n"
-       << "    if (!el.querySelector('.__stratum_tag')) {\n"
-       << "      const tag = document.createElement('span');\n"
-       << "      tag.className = '__stratum_tag';\n"
-       << "      tag.textContent = label;\n"
+       << "    const tag = mk('span', '__stratum_tag', label);\n"
+       << "    if (el.tagName === 'INPUT') {\n"
+       << "      if (el.parentElement) el.parentElement.insertBefore(tag, el.nextSibling);\n"
+       << "    } else if (!el.querySelector('.__stratum_tag')) {\n"
        << "      el.appendChild(tag);\n"
        << "    }\n"
        << "    return true;\n"
        << "  };\n"
+       << "  const scoreCandidate = (candText, candHref, wantRaw) => {\n"
+       << "    const fullNorm = norm(wantRaw);\n"
+       << "    const stemRaw  = String(wantRaw || '').replace(/\\.(7z|zip|rar|fomod|tar\\.gz)$/i, '');\n"
+       << "    const stemNorm = norm(stemRaw);\n"
+       << "    if (stemNorm.length < 3) return -9999;\n"
+       << "    const lowText  = String(candText || '').toLowerCase();\n"
+       << "    const lowHref  = String(candHref || '').toLowerCase();\n"
+       << "    const txtNorm  = norm(candText + ' ' + candHref);\n"
+       << "    if (!txtNorm) return -9999;\n"
+       << "    let score = 0;\n"
+       << "    if (fullNorm.length >= 4 && txtNorm.includes(fullNorm)) score += 130;\n"
+       << "    else if (txtNorm.includes(stemNorm)) score += 90 + Math.min(30, stemNorm.length);\n"
+       << "    else {\n"
+       << "      const toks = stemRaw.toLowerCase().split(/[^a-z0-9]+/).filter(t => t.length >= 2);\n"
+       << "      if (!toks.length) return -9999;\n"
+       << "      let hit = 0;\n"
+       << "      toks.forEach(t => { if (lowText.includes(t) || lowHref.includes(t)) hit++; });\n"
+       << "      const ratio = hit / toks.length;\n"
+       << "      if (ratio < 0.65) return -9999;\n"
+       << "      score += Math.round(ratio * 75);\n"
+       << "    }\n"
+       << "    const wantLow = String(wantRaw || '').toLowerCase();\n"
+       << "    PENALTY_WORDS.forEach(pw => {\n"
+       << "      const re = new RegExp('(^|[^a-z0-9])' + pw + '([^a-z0-9]|$)', 'i');\n"
+       << "      if (re.test(lowText) && !re.test(wantLow)) score -= 65;\n"
+       << "    });\n"
+       << "    return score;\n"
+       << "  };\n"
        << "  let firstMatch = null;\n"
        << "  const clickLabel = isRu ? '👇 ТЫКНИ СЮДА (STRATUM)' : '👇 CLICK HERE (STRATUM)';\n"
-       << "  const rows = document.querySelectorAll('li.ipsDataItem, .ipsDialog tr, .ipsDataList li, [class*=\"attachment\"], [class*=\"file\"]');\n"
-       << "  rows.forEach(row => {\n"
-       << "    if (row.closest('#__stratum_dl_hud') || row.closest('#__stratum_dl_sidebar')) return;\n"
-       << "    const rowNorm = norm(row.textContent);\n"
-       << "    if (!rowNorm) return;\n"
-       << "    if (keys.some(k => rowNorm.includes(k))) {\n"
+       << "  const rows = Array.from(document.querySelectorAll('li.ipsDataItem, .ipsDialog tr, .ipsDataList li, [class*=\"attachment\"], [class*=\"file\"]'));\n"
+       << "  const links = Array.from(document.querySelectorAll('a[href], button, input[type=\"submit\"]'));\n"
+       << "  wantNames.forEach(w => {\n"
+       << "    let bestEl = null, bestSc = 44;\n"
+       << "    rows.forEach(row => {\n"
+       << "      if (!isVisible(row)) return;\n"
        << "      const btn = row.querySelector('a[href*=\"confirm\"], a[href*=\"download\"], a.ipsButton, button');\n"
        << "      const target = btn || row;\n"
-       << "      if (markEl(target, clickLabel) && !firstMatch) firstMatch = target;\n"
+       << "      if (btn && IGNORE_RE.test(btn.textContent || '')) return;\n"
+       << "      const sc = scoreCandidate(row.textContent || '', btn ? (btn.getAttribute('href') || '') : '', w);\n"
+       << "      if (sc > bestSc) { bestSc = sc; bestEl = target; }\n"
+       << "    });\n"
+       << "    if (!bestEl) {\n"
+       << "      links.forEach(el => {\n"
+       << "        if (!isVisible(el)) return;\n"
+       << "        const t = (el.textContent || '') + ' ' + (el.value || '') + ' ' + (el.getAttribute('title') || '');\n"
+       << "        if (IGNORE_RE.test(t)) return;\n"
+       << "        const sc = scoreCandidate(t, el.getAttribute('href') || '', w);\n"
+       << "        if (sc > bestSc) { bestSc = sc; bestEl = el; }\n"
+       << "      });\n"
        << "    }\n"
+       << "    if (bestEl && markEl(bestEl, clickLabel) && !firstMatch) firstMatch = bestEl;\n"
        << "  });\n"
        << "  if (!firstMatch) {\n"
-       << "    document.querySelectorAll('a[href], button').forEach(el => {\n"
-       << "      if (el.closest('#__stratum_dl_hud') || el.closest('#__stratum_dl_sidebar')) return;\n"
-       << "      const txtNorm = norm((el.textContent || '') + ' ' + (el.getAttribute('href') || '') + ' ' + (el.getAttribute('title') || ''));\n"
-       << "      if (keys.some(k => txtNorm.includes(k))) {\n"
-       << "        if (markEl(el, clickLabel) && !firstMatch) firstMatch = el;\n"
-       << "      }\n"
-       << "    });\n"
-       << "  }\n"
-       << "  if (!firstMatch) {\n"
-       << "    document.querySelectorAll('#downloadButton, a[href*=\"do=download\"], a[data-action=\"download\"], .ipsButton_primary[href*=\"download\"]').forEach(el => {\n"
+       << "    const ctaSel = '#downloadButton, #uc-download-link, form#download-form input[type=\"submit\"], form#download-form button, input[type=\"submit\"][id*=\"download\"], a[href*=\"do=download\"], a[href*=\"confirm=\"], a[data-action=\"download\"], .ipsButton_primary[href*=\"download\"]';\n"
+       << "    document.querySelectorAll(ctaSel).forEach(el => {\n"
+       << "      const t = (el.textContent || '') + ' ' + (el.value || '');\n"
+       << "      if (IGNORE_RE.test(t)) return;\n"
        << "      if (markEl(el, clickLabel) && !firstMatch) firstMatch = el;\n"
        << "    });\n"
        << "  }\n"
@@ -1312,15 +1702,64 @@ bool RequestOpenDownloadBrowser(const BrowserSessionRequest& req) {
                 std::string k1 = NormAlnumLow(!it.expectedFilename.empty() ? it.expectedFilename : it.name);
                 std::string k2 = NormAlnumLow(it.name);
                 for (const auto& p : present) {
-                    if ((!k1.empty() && (p.find(k1) != std::string::npos || (p.size() >= 6 && k1.find(p) != std::string::npos))) ||
-                        (!k2.empty() && (p.find(k2) != std::string::npos || (p.size() >= 6 && k2.find(p) != std::string::npos)))) {
+                    if ((!k1.empty() && (p == k1 || (k1.size() >= 6 && p.find(k1) != std::string::npos) || (p.size() >= 6 && k1.find(p) != std::string::npos))) ||
+                        (!k2.empty() && (p == k2 || (k2.size() >= 6 && p.find(k2) != std::string::npos) || (p.size() >= 6 && k2.find(p) != std::string::npos)))) {
                         it.downloaded = true;
                         break;
                     }
                 }
             }
         }
-        int idx = std::clamp(req.startIndex, 0, static_cast<int>(g_req.items.size()) - 1);
+
+        // Group items contiguously by normalized URL so multi-file pages stay together (pending groups first)
+        int reqStart = std::clamp(req.startIndex, 0, static_cast<int>(g_req.items.size()) - 1);
+        std::string targetStartUrl = NormalizeGroupUrlA(g_req.items[static_cast<size_t>(reqStart)].url);
+        std::string targetStartFn  = g_req.items[static_cast<size_t>(reqStart)].expectedFilename;
+        bool explicitStart = (req.startIndex > 0);
+
+        struct UrlGrp {
+            std::string key;
+            std::vector<BrowserTargetItem> items;
+            bool hasPending = false;
+        };
+        std::vector<UrlGrp> groups;
+        std::unordered_map<std::string, size_t> grpMap;
+        for (const auto& it : g_req.items) {
+            std::string k = NormalizeGroupUrlA(it.url);
+            auto found = grpMap.find(k);
+            if (found == grpMap.end()) {
+                grpMap[k] = groups.size();
+                UrlGrp ug;
+                ug.key = k;
+                ug.hasPending = !it.downloaded;
+                ug.items.push_back(it);
+                groups.push_back(std::move(ug));
+            } else {
+                auto& ug = groups[found->second];
+                if (!it.downloaded) ug.hasPending = true;
+                ug.items.push_back(it);
+            }
+        }
+        std::stable_sort(groups.begin(), groups.end(), [](const UrlGrp& a, const UrlGrp& b) {
+            return a.hasPending && !b.hasPending;
+        });
+        g_req.items.clear();
+        for (auto& ug : groups) {
+            std::stable_sort(ug.items.begin(), ug.items.end(), [](const BrowserTargetItem& a, const BrowserTargetItem& b) {
+                return !a.downloaded && b.downloaded;
+            });
+            for (auto& it : ug.items) g_req.items.push_back(std::move(it));
+        }
+
+        int idx = 0;
+        if (explicitStart) {
+            for (size_t i = 0; i < g_req.items.size(); ++i) {
+                if (NormalizeGroupUrlA(g_req.items[i].url) == targetStartUrl && g_req.items[i].expectedFilename == targetStartFn) {
+                    idx = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
         g_status.open                = true;
         g_status.sidebarOpen         = true;
         g_status.profileId           = req.profileId;

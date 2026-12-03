@@ -626,6 +626,8 @@
   "wj.dlPlaceholder": "ダウンロード済みアーカイブのフォルダ（任意、例：D:\\MO2\\downloads）",
   "wj.btnBrowseDl": "📁 アーカイブフォルダ",
   "wj.btnInstall": "⚡ STRATUM VFS に Wabbajack をインストール",
+  "wj.btnBrowser": "🌐 内蔵ブラウザで手動DL",
+  "wj.btnResume": "▶ インストールを再開して完了",
   "wj.progTitle": "Wabbajack をインポート中...",
   "wj.progPrep": "準備中...",
   "wj.btnOpenInstalled": "▶ Wabbajack プロファイルを開く",

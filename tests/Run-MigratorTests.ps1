@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$root    = 'D:\StratumWorkspace'
+$root    = Split-Path -Parent $PSScriptRoot
 $uiExe   = "$root\build\StratumUI.exe"
 $runExe  = "$root\build\StratumRun.exe"
 $vfsDll  = "$root\build\StratumVFS_x64.dll"

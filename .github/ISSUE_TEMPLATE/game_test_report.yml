@@ -1,0 +1,36 @@
+name: Live Game Test Report
+description: Share real gameplay verification or benchmark results for a game in engines/catalog.json.
+title: "[Game Test]: "
+labels: ["game-test"]
+body:
+  - type: input
+    id: game
+    attributes:
+      label: Game & Storefront / Version
+      placeholder: "e.g., Baldur's Gate 3 (Steam Patch 8) / Starfield (Steam)"
+    validations:
+      required: true
+  - type: input
+    id: scale
+    attributes:
+      label: Mod Count, Plugin Count & Total Size
+      placeholder: "e.g., 140 mods, 85 plugins, 42 GB"
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Test Result
+      options:
+        - "✅ Booted & playable (saves/configs isolated, host folder untouched)"
+        - "⚠️ Booted with minor issues (describe below)"
+        - "❌ Failed to launch / CTD"
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details & Observations
+      description: Note Script Extender status, isolated config/save behavior, load times, and any issues encountered.
+    validations:
+      required: true

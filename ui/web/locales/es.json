@@ -626,6 +626,8 @@
   "wj.dlPlaceholder": "Carpeta con archivos ya descargados (opcional, ej. D:\\MO2\\downloads)",
   "wj.btnBrowseDl": "📁 Carpeta archivos",
   "wj.btnInstall": "⚡ Instalar Wabbajack en STRATUM VFS",
+  "wj.btnBrowser": "🌐 Abrir navegador de descargas",
+  "wj.btnResume": "▶ Reanudar y finalizar",
   "wj.progTitle": "Importando Wabbajack...",
   "wj.progPrep": "Preparando...",
   "wj.btnOpenInstalled": "▶ Abrir perfil de Wabbajack",

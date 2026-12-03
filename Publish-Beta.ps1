@@ -114,7 +114,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Open-source GNU AGPLv3 build parity, generalized Zero-Copy MO2/Vortex migrator across all 14 engines, Turbo VFS v2 (510 ms 4,007-mod index, 156x faster repeated directory scans), universal isolated config seeding, and quick GitHub/Support links in Settings."
+    changelogEn    = "STRATUM v$version ($Channel) — Native C++20 CreateBSA -> BTDX v1 BA2 packer & Stock Game / Root Builder support for BYOF .wabbajack imports, non-destructive Turbo Archive Compiler (Loose -> BA2 / BSA v105), official Windows 11 Dev Drive (ReFS) diagnostics (zero AV exclusions), full RAM Base-Dir negative cache & zero-copy SHM hide_file= whiteouts, 8-thread VFS race stress & NT-path fuzzer (T14-T15), and GitHub Actions CI + Security/Benchmarks documentation."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'
