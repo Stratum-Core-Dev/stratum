@@ -1,0 +1,89 @@
+# ==============================================================================
+# STRATUM — Clean-Room Open-Source .gitignore (Zero PII / Zero Secrets / Zero Bloat)
+# ==============================================================================
+
+# Secrets, tokens, credentials & Cloudflare local state
+*.secret.json
+*.key.json
+stratum.deploy.secret.json
+stratum.nexus.json
+stratum.nxm_backup.json
+nexus.secret.json
+.env
+.env.*
+**/.wrangler/
+**/node_modules/
+
+# Private ops, admin tools, marketing site, internal business strategy & local helper scripts
+admin_inbox/
+site/
+Run-FeedbackSyncHidden.vbs
+Sync-FeedbackToDrive.ps1
+docs/BUSINESS_PLAN.md
+docs/NEXUS_SSO_APPLICATION_EMAIL.md
+docs/STRATUM_WEBSITE_MASTER_BRIEF.md
+docs/stratum_core_landing_v2.html
+docs/STORYWEALTH_LIVE_PROOF.md
+STRATUM.lnk
+*.lnk
+Launch_Stratum_Fallout4_Test.cmd
+Launch_Stratum_Heavy336_Test.cmd
+tests/Prepare-HeavyBench.ps1
+tests/Launch-FO4-StratumLive.ps1
+tests/Run-F4SE-LiveDryRun.ps1
+
+# Build outputs, binaries, archives & local toolchains
+build/
+dist/
+tools/
+rollback_prev/
+update_staging/
+*.exe
+*.dll
+*.lib
+*.a
+*.o
+*.obj
+*.pdb
+*.res
+*.zip
+*.7z
+*.tar.gz
+
+# User profiles, caches, logs, backups & local media
+stratum.settings.json
+profiles/
+cache/
+cas_cache/
+backups/
+feedback_archive/
+Media/
+ui/server_url.txt
+ui/active_session.json
+ui/webview_cache/
+ui/webview_browser_cache/
+**/EBWebView/
+*.log
+*.vfs.log
+*.bak
+*.tmp
+*.prev
+*.prev_*
+
+# Generated test sandboxes & benchmark fixtures
+tests/sandbox/
+tests/bench300/
+tests/migrator_sandbox/
+tests/fo4_heavy_bench/
+tests/fo4_live_game/
+tests/fo4_dryrun/
+tests/_tmp_*/
+tests/pack_bench_335/
+tests/*_sandbox/
+
+# OS & IDE clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

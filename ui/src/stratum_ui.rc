@@ -1,0 +1,5 @@
+#define IDI_STRATUM_APP      101
+#define IDR_STRATUM_WORDMARK 102
+
+IDI_STRATUM_APP      ICON   "stratum.ico"
+IDR_STRATUM_WORDMARK RCDATA "stratum_wordmark.png"

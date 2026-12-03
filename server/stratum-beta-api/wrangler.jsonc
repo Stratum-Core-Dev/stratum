@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "stratum-beta-api",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": { "enabled": true },
+    "traces": { "enabled": true }
+  },
+  "r2_buckets": [
+    { "binding": "FEEDBACK_BUCKET", "bucket_name": "stratum-feedback" },
+    { "binding": "RELEASES_BUCKET", "bucket_name": "stratum-releases" }
+  ],
+  "routes": [
+    { "pattern": "api.stratum-core.com", "custom_domain": true }
+  ]
+}
