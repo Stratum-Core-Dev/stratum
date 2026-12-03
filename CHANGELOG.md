@@ -4,6 +4,15 @@
 
 ---
 
+## [1.2.20] — 2026-12-03 (Хотфикс дедлока Loader Lock в .NET/BLSE Bannerlord, трекинг процессов BLSE и 1-клик остановка запуска)
+
+### Критический хотфикс `StratumVFS_x64.dll` и управления запуском
+- **Устранён дедлок Windows Loader Lock (`apphelp.dll` / `GetProcAddress`) при старте .NET/CLR-игр (Bannerlord `BLSE`):** `RtlDowncaseUnicodeChar` теперь резолвится один раз на старте в `InitializeVfs()` (полностью lock-free `DowncaseUnicodeCharFast`, 0 вызовов `GetProcAddress` внутри перехватчиков!), `InitOverwriteCacheOnce()` перенесён строго **после** `MatchVirtualRoot()` (системные файлы вроде `apphelp.dll` больше не триггерят инициализацию кэша), а лимит полного RAM-кэша базовой директории ограничен `8 192` файлами с мгновенным fallback на depth-1 для крупных корней игр.
+- **Корректное отслеживание `Bannerlord.BLSE.Standalone.exe` / `Bannerlord.BLSE.LauncherEx.exe` / `Bannerlord.Native.exe`:** индикатор в интерфейсе теперь сразу переходит из `МОНТАЖ` в `В ИГРЕ` с живым PID и RAM.
+- **Кнопка остановки запуска (`POST /api/launch/stop`) + защита от двойного старта:** процессы `StratumRun` и игры обёрнуты в единый Windows Job Object — клик по кнопке в состоянии `МОНТАЖ` или `В ИГРЕ` чисто завершает всё дерево процессов без диспетчера задач.
+
+---
+
 ## [1.2.19] — 2026-12-03 (Нативный упаковщик CreateBSA → BA2, неразрушающий Turbo Archive Compiler, диагностика Windows 11 Dev Drive, полный RAM-индекс Base-Dir и GitHub Actions CI)
 
 ### Нативный BYOF `.wabbajack`: Stock Game, Root Builder и C++20 `CreateBSA → BTDX v1`

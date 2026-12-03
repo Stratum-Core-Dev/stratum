@@ -138,6 +138,8 @@ struct TelemetryState {
     std::string runningGameExe;
     std::chrono::steady_clock::time_point launchTime{};
     bool launchActive = false;
+    HANDLE activeRunJob = nullptr;
+    DWORD activeRunPid = 0;
 
     // Integrity Ring state
     std::string verifyStatus = "READY"; // READY, SCANNING, VERIFIED, WARNING
@@ -1865,7 +1867,8 @@ bool PollRunningGameProcess(DWORD& outPid, uint64_t& outRamMB, std::string& outE
         L"Fallout4.exe", L"SkyrimSE.exe", L"Cyberpunk2077.exe",
         L"bg3_dx11.exe", L"bg3.exe", L"Starfield.exe",
         L"FalloutNV.exe", L"witcher3.exe", L"Stalker2-Win64-Shipping.exe",
-        L"Stardew Valley.exe", L"Bannerlord.exe", L"OblivionRemastered-Win64-Shipping.exe",
+        L"Stardew Valley.exe", L"Bannerlord.exe", L"Bannerlord.BLSE.Standalone.exe",
+        L"Bannerlord.BLSE.LauncherEx.exe", L"Bannerlord.Native.exe", L"OblivionRemastered-Win64-Shipping.exe",
         L"HogwartsLegacy.exe", L"KingdomCome.exe", L"eldenring.exe"
     };
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -4331,6 +4334,11 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
 
         {
             std::lock_guard<std::mutex> lk(g_tel.mu);
+            if (g_tel.launchActive) {
+                SendHttpResponse(s, 409, "application/json", "{\"ok\":false,\"error\":\"already_running\"}");
+                closesocket(s);
+                return;
+            }
             g_tel.kernelState = "DEPLOYING";
             g_tel.launchTime = std::chrono::steady_clock::now();
             g_tel.launchActive = true;
@@ -4346,25 +4354,50 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         cmdBuf.push_back(L'\0');
 
         BOOL started = CreateProcessW(runExe.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
-                                      CREATE_NO_WINDOW, nullptr, nullptr, &si, &procInfo);
+                                      CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &procInfo);
         if (started) {
+            HANDLE hJob = CreateJobObjectW(nullptr, nullptr);
+            if (hJob) {
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+                jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
+                if (!AssignProcessToJobObject(hJob, procInfo.hProcess)) {
+                    CloseHandle(hJob);
+                    hJob = nullptr;
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lk(g_tel.mu);
+                if (g_tel.activeRunJob) CloseHandle(g_tel.activeRunJob);
+                g_tel.activeRunJob = hJob;
+                g_tel.activeRunPid = procInfo.dwProcessId;
+            }
+            ResumeThread(procInfo.hThread);
             CloseHandle(procInfo.hThread);
             HANDLE hRun = procInfo.hProcess;
+            DWORD runPidCopy = procInfo.dwProcessId;
             std::string profSlugCopy = pi.slug;
-            std::thread([hRun, profSlugCopy]() {
+            std::thread([hRun, runPidCopy, profSlugCopy]() {
                 WaitForSingleObject(hRun, INFINITE);
                 DWORD exitCode = 0;
                 GetExitCodeProcess(hRun, &exitCode);
                 CloseHandle(hRun);
-                if (exitCode != 0 && exitCode != STILL_ACTIVE) {
+                if (exitCode != 0 && exitCode != STILL_ACTIVE && exitCode != 1) {
                     RecordAppError("launch", "StratumRun exited with code " + std::to_string(exitCode) + " (profile=" + profSlugCopy + ")");
                 }
                 std::lock_guard<std::mutex> lk(g_tel.mu);
-                g_tel.launchActive = false;
-                g_tel.kernelState = "STANDBY";
-                g_tel.fo4Pid = 0;
-                g_tel.fo4RamMB = 0;
-                g_tel.runningGameExe.clear();
+                if (g_tel.activeRunPid == runPidCopy) {
+                    if (g_tel.activeRunJob) {
+                        CloseHandle(g_tel.activeRunJob);
+                        g_tel.activeRunJob = nullptr;
+                    }
+                    g_tel.activeRunPid = 0;
+                    g_tel.launchActive = false;
+                    g_tel.kernelState = "STANDBY";
+                    g_tel.fo4Pid = 0;
+                    g_tel.fo4RamMB = 0;
+                    g_tel.runningGameExe.clear();
+                }
             }).detach();
             SendHttpResponse(s, 200, "application/json", "{\"ok\":true,\"state\":\"DEPLOYING\"}");
         } else {
@@ -4375,6 +4408,49 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             g_tel.launchActive = false;
             SendHttpResponse(s, 500, "application/json", "{\"ok\":false,\"error\":\"launch failed\"}");
         }
+        closesocket(s);
+        return;
+    }
+
+    // ---- POST /api/launch/stop (Cleanly terminate active StratumRun + game Job Object tree) ----
+    if (path == "/api/launch/stop" && method == "POST") {
+        bool stopped = false;
+        HANDLE jobToKill = nullptr;
+        DWORD runPidToKill = 0;
+        DWORD gamePidToKill = 0;
+        {
+            std::lock_guard<std::mutex> lk(g_tel.mu);
+            jobToKill = g_tel.activeRunJob;
+            g_tel.activeRunJob = nullptr;
+            runPidToKill = g_tel.activeRunPid;
+            g_tel.activeRunPid = 0;
+            gamePidToKill = g_tel.fo4Pid;
+            g_tel.launchActive = false;
+            g_tel.kernelState = "STANDBY";
+            g_tel.fo4Pid = 0;
+            g_tel.fo4RamMB = 0;
+            g_tel.runningGameExe.clear();
+        }
+        if (jobToKill) {
+            TerminateJobObject(jobToKill, 1);
+            CloseHandle(jobToKill);
+            stopped = true;
+        }
+        if (runPidToKill != 0) {
+            if (HANDLE hp = OpenProcess(PROCESS_TERMINATE, FALSE, runPidToKill)) {
+                TerminateProcess(hp, 1);
+                CloseHandle(hp);
+                stopped = true;
+            }
+        }
+        if (gamePidToKill != 0) {
+            if (HANDLE hp = OpenProcess(PROCESS_TERMINATE, FALSE, gamePidToKill)) {
+                TerminateProcess(hp, 1);
+                CloseHandle(hp);
+                stopped = true;
+            }
+        }
+        SendHttpResponse(s, 200, "application/json", stopped ? "{\"ok\":true,\"stopped\":true}" : "{\"ok\":true,\"stopped\":false}");
         closesocket(s);
         return;
     }

@@ -114,7 +114,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Native C++20 CreateBSA -> BTDX v1 BA2 packer & Stock Game / Root Builder support for BYOF .wabbajack imports, non-destructive Turbo Archive Compiler (Loose -> BA2 / BSA v105), official Windows 11 Dev Drive (ReFS) diagnostics (zero AV exclusions), full RAM Base-Dir negative cache & zero-copy SHM hide_file= whiteouts, 8-thread VFS race stress & NT-path fuzzer (T14-T15), and GitHub Actions CI + Security/Benchmarks documentation."
+    changelogEn    = "STRATUM v$version ($Channel) — Hotfix for Windows Loader Lock deadlock (apphelp.dll/GetProcAddress) on .NET/BLSE titles like Mount & Blade II: Bannerlord, live BLSE process tracking, 1-click Job-Object Stop/Abort launch control, plus Turbo Archive Compiler (BA2/BSA v105), Win11 Dev Drive diagnostics, and native CreateBSA BA2 packing."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

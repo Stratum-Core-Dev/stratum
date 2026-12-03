@@ -240,14 +240,10 @@ std::unordered_map<DWORD, PendingSuspendedChild> g_pendingChildren; // key = mai
 using FnRtlDowncaseUnicodeChar = WCHAR (NTAPI*)(WCHAR);
 std::atomic<FnRtlDowncaseUnicodeChar> g_rtlDowncase{ nullptr };
 
+// Lock-free, loader-lock-safe Unicode downcase: g_rtlDowncase is resolved ONCE in InitializeVfs().
+// NEVER call GetModuleHandleW / GetProcAddress here (deadlocks apphelp.dll / LdrpLoaderLock on .NET/BLSE!).
 WCHAR DowncaseUnicodeCharFast(WCHAR c) {
-    auto fn = g_rtlDowncase.load(std::memory_order_relaxed);
-    if (!fn) {
-        if (HMODULE hNt = GetModuleHandleW(L"ntdll.dll")) {
-            fn = reinterpret_cast<FnRtlDowncaseUnicodeChar>(GetProcAddress(hNt, "RtlDowncaseUnicodeChar"));
-            if (fn) g_rtlDowncase.store(fn, std::memory_order_relaxed);
-        }
-    }
+    auto fn = g_rtlDowncase.load(std::memory_order_acquire);
     return fn ? fn(c) : static_cast<WCHAR>(std::towlower(c));
 }
 
@@ -838,7 +834,7 @@ void InitOverwriteCacheOnce() {
         for (size_t ri = 0; ri < g_roots.size(); ++ri) {
             const VirtualRoot& r = g_roots[ri];
             if (r.isolateBase || r.virtualRoot.empty()) continue;
-            if (WalkOverwriteNtRec(r.virtualRoot, L"", bExact[ri], scratch.data(), scratch.size(), 0, 65536)) {
+            if (WalkOverwriteNtRec(r.virtualRoot, L"", bExact[ri], scratch.data(), scratch.size(), 0, 8192)) {
                 bModes[ri] = 2;
                 continue;
             }
@@ -1523,11 +1519,6 @@ NTSTATUS NTAPI Hook_NtCreateFile(
     }
 
     BypassGuard guard;
-    if (!g_deferredStdioChecked.exchange(true, std::memory_order_relaxed)) {
-        uint32_t crts = RaiseLoadedCrtsMaxStdio();
-        LogLine(L"StratumVFS_x64 MaxStdIO unlocked: maxStdioCrts=" + std::to_wstring(crts));
-        InitOverwriteCacheOnce();
-    }
     std::wstring fullVirt;
     size_t rootIdx = 0;
     std::wstring relPath;
@@ -1535,6 +1526,11 @@ NTSTATUS NTAPI Hook_NtCreateFile(
         return Orig_NtCreateFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,
                                  AllocationSize, FileAttributes, ShareAccess, CreateDisposition,
                                  CreateOptions, EaBuffer, EaLength);
+    }
+    if (!g_deferredStdioChecked.exchange(true, std::memory_order_relaxed)) {
+        uint32_t crts = RaiseLoadedCrtsMaxStdio();
+        LogLine(L"StratumVFS_x64 MaxStdIO unlocked: maxStdioCrts=" + std::to_wstring(crts));
+        InitOverwriteCacheOnce();
     }
 
     const VirtualRoot& root = g_roots[rootIdx];
@@ -1700,15 +1696,15 @@ NTSTATUS NTAPI Hook_NtOpenFile(
     }
 
     BypassGuard guard;
-    if (!g_firstOpenLogged.exchange(true, std::memory_order_relaxed)) {
-        LogLine(L"StratumVFS_x64 FIRST_OPEN active");
-        InitOverwriteCacheOnce();
-    }
     std::wstring fullVirt;
     size_t rootIdx = 0;
     std::wstring relPath;
     if (!ExtractFullNtPath(ObjectAttributes, fullVirt) || !MatchVirtualRoot(fullVirt, rootIdx, relPath)) {
         return Orig_NtOpenFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, ShareAccess, OpenOptions);
+    }
+    if (!g_firstOpenLogged.exchange(true, std::memory_order_relaxed)) {
+        LogLine(L"StratumVFS_x64 FIRST_OPEN active");
+        InitOverwriteCacheOnce();
     }
 
     const VirtualRoot& root = g_roots[rootIdx];
@@ -1841,15 +1837,15 @@ NTSTATUS NTAPI Hook_NtQueryAttributesFile(NtObjectAttributes* ObjectAttributes, 
         return Orig_NtQueryAttributesFile(ObjectAttributes, FileInformation);
     }
     BypassGuard guard;
-    if (!g_firstOpenLogged.exchange(true, std::memory_order_relaxed)) {
-        LogLine(L"StratumVFS_x64 FIRST_OPEN active");
-        InitOverwriteCacheOnce();
-    }
     std::wstring fullVirt;
     size_t rootIdx = 0;
     std::wstring relPath;
     if (!ExtractFullNtPath(ObjectAttributes, fullVirt) || !MatchVirtualRoot(fullVirt, rootIdx, relPath)) {
         return Orig_NtQueryAttributesFile(ObjectAttributes, FileInformation);
+    }
+    if (!g_firstOpenLogged.exchange(true, std::memory_order_relaxed)) {
+        LogLine(L"StratumVFS_x64 FIRST_OPEN active");
+        InitOverwriteCacheOnce();
     }
 
     std::wstring relLower = ToLowerW(relPath);
@@ -1880,15 +1876,15 @@ NTSTATUS NTAPI Hook_NtQueryFullAttributesFile(NtObjectAttributes* ObjectAttribut
         return Orig_NtQueryFullAttributesFile(ObjectAttributes, FileInformation);
     }
     BypassGuard guard;
-    if (!g_firstOpenLogged.exchange(true, std::memory_order_relaxed)) {
-        LogLine(L"StratumVFS_x64 FIRST_OPEN active");
-        InitOverwriteCacheOnce();
-    }
     std::wstring fullVirt;
     size_t rootIdx = 0;
     std::wstring relPath;
     if (!ExtractFullNtPath(ObjectAttributes, fullVirt) || !MatchVirtualRoot(fullVirt, rootIdx, relPath)) {
         return Orig_NtQueryFullAttributesFile(ObjectAttributes, FileInformation);
+    }
+    if (!g_firstOpenLogged.exchange(true, std::memory_order_relaxed)) {
+        LogLine(L"StratumVFS_x64 FIRST_OPEN active");
+        InitOverwriteCacheOnce();
     }
 
     std::wstring relLower = ToLowerW(relPath);
@@ -2129,15 +2125,15 @@ NTSTATUS NTAPI Hook_NtDeleteFile(NtObjectAttributes* ObjectAttributes) {
     }
 
     BypassGuard guard;
-    if (!g_firstOpenLogged.exchange(true, std::memory_order_relaxed)) {
-        LogLine(L"StratumVFS_x64 FIRST_OPEN active");
-        InitOverwriteCacheOnce();
-    }
     std::wstring fullVirt;
     size_t rootIdx = 0;
     std::wstring relPath;
     if (!ExtractFullNtPath(ObjectAttributes, fullVirt) || !MatchVirtualRoot(fullVirt, rootIdx, relPath)) {
         return Orig_NtDeleteFile(ObjectAttributes);
+    }
+    if (!g_firstOpenLogged.exchange(true, std::memory_order_relaxed)) {
+        LogLine(L"StratumVFS_x64 FIRST_OPEN active");
+        InitOverwriteCacheOnce();
     }
 
     const VirtualRoot& root = g_roots[rootIdx];
@@ -2737,6 +2733,11 @@ void __cdecl Hook_UcrtbaseAbort() {
 
 bool InitializeVfs() {
     BypassGuard guard;
+    HMODULE hNtPre = GetModuleHandleW(L"ntdll.dll");
+    if (hNtPre) {
+        g_rtlDowncase.store(reinterpret_cast<FnRtlDowncaseUnicodeChar>(GetProcAddress(hNtPre, "RtlDowncaseUnicodeChar")),
+                            std::memory_order_release);
+    }
     InitDosDeviceMap();
     if (!LoadSharedManifest()) return false;
     if (!g_detours.Init()) return false;

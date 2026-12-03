@@ -2813,7 +2813,24 @@
       showToast(t('toast.launchFail', { err: e.message }));
     }
   }
-  document.getElementById('launchBtn').onclick = () => triggerLaunch(false);
+  async function triggerStopLaunch() {
+    try {
+      await api('/api/launch/stop', { method: 'POST', body: '{}' });
+      showToast(L('■ Запуск / процесс игры остановлен', '■ Launch / game process stopped'));
+      pollTelemetry();
+    } catch (e) {
+      showToast(L(`Ошибка остановки: ${e.message}`, `Stop failed: ${e.message}`));
+    }
+  }
+  document.getElementById('launchBtn').onclick = () => {
+    const dock = document.getElementById('launchDock');
+    const st = dock ? dock.dataset.state : 'standby';
+    if (st === 'deploying' || st === 'active') {
+      triggerStopLaunch();
+    } else {
+      triggerLaunch(false);
+    }
+  };
 
   async function triggerVerify() {
     try {
@@ -5360,7 +5377,7 @@
     } else if (ks === 'DEPLOYING') {
       dock.dataset.state = 'deploying';
       lLbl.textContent = t('launch.btn.deploying');
-      lSub.textContent = t('kernel.sub.deploying', { uptime: formatUptime(tel.uptimeSec) });
+      lSub.textContent = `${t('kernel.sub.deploying', { uptime: formatUptime(tel.uptimeSec) })} • ${L('клик — стоп', 'click to stop')}`;
       document.getElementById('telRam').textContent = t('launch.tel.init');
     } else {
       dock.dataset.state = 'standby';
