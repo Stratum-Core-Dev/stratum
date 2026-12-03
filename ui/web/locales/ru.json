@@ -211,6 +211,7 @@
   "settings.paths.open": "Открыть",
   "settings.footer.version": "STRATUM {{ver}} • Открытая бета",
   "settings.btn.reset": "Сбросить по умолчанию",
+  "settings.btn.support": "☕ Поддержать",
   "settings.btn.close": "Готово",
   "arch.filter.fork": "ФОРК",
   "arch.btn.addFork": "+ Форк-мод",

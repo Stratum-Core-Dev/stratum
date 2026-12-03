@@ -114,7 +114,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Native C++20 live hardware monitor (CPU, RAM, GPU 3D % and dedicated VRAM GB/% with reactive animated waveform), transparent Zero-PII diagnostics with JSON preview, 3-step First-Run Wizard, customizable storage paths, and direct Setup .exe + Portable ZIP downloads."
+    changelogEn    = "STRATUM v$version ($Channel) — Open-source GNU AGPLv3 build parity, generalized Zero-Copy MO2/Vortex migrator across all 14 engines, Turbo VFS v2 (510 ms 4,007-mod index, 156x faster repeated directory scans), universal isolated config seeding, and quick GitHub/Support links in Settings."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

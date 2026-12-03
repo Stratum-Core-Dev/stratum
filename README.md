@@ -9,7 +9,7 @@
   <a href="#russian--описание-на-русском"><strong>Русская версия</strong></a>
 </p>
 
-> **Active Beta (`v1.2.17-beta`):** STRATUM is in **active beta development** — we are continuously testing it across real games, improving performance, and expanding engine support. Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
+> **Active Beta (`v1.2.18-beta`):** STRATUM is in **active beta development** — we are continuously testing it across real games, improving performance, and expanding engine support. Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
 
 ---
 
@@ -109,7 +109,7 @@ STRATUM is open-source software licensed under the **GNU Affero General Public L
 
 **STRATUM** — это мульти-движковая **платформа управления модами** и 100% нативный clean-room **C++20 x64 движок виртуальной файловой системы (`StratumVFS v2`)**.
 
-- **Статус: активная бета (`v1.2.17-beta`).** Мы постоянно развиваем платформу, тестируем её в реальных играх и расширяем список поддерживаемых движков и игр.
+- **Статус: активная бета (`v1.2.18-beta`).** Мы постоянно развиваем платформу, тестируем её в реальных играх и расширяем список поддерживаемых движков и игр.
 - **Все локальные функции — 100% БЕСПЛАТНО НАВСЕГДА:** всё, что работает на вашем ПК без серверных затрат (ядро `StratumVFS v2`, все адаптеры игр, Zero-Copy импорт MO2/Vortex, User Fork / Clean Test Mode, Time Machine, клонирование профилей, Crash Radar, фиксация экрана/DPI, BYOF `.wabbajack`, автопилот коллекций Nexus, 8 языков интерфейса) — **полностью бесплатно и с открытым кодом**, без рекламы, Overwolf и ограничений скорости.
 - **Поддерживаемые игры и честный статус проверки** *(14 игр на 8 семействах движков, список постоянно расширяется через `engines/catalog.json`)*:
   - **✅ Проверено вживую в реальной игре (4 игры, 3 разных движка):**

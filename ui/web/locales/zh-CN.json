@@ -211,6 +211,7 @@
   "settings.paths.open": "打开",
   "settings.footer.version": "STRATUM {{ver}} • 公开测试版",
   "settings.btn.reset": "恢复默认",
+  "settings.btn.support": "☕ 支持开发",
   "settings.btn.close": "完成",
   "arch.filter.fork": "分支",
   "arch.btn.addFork": "+ 分支模组",

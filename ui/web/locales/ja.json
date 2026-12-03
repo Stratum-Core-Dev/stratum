@@ -211,6 +211,7 @@
   "settings.paths.open": "開く",
   "settings.footer.version": "STRATUM {{ver}} • オープンベータ",
   "settings.btn.reset": "初期値にリセット",
+  "settings.btn.support": "☕ 支援する",
   "settings.btn.close": "完了",
   "arch.filter.fork": "フォーク",
   "arch.btn.addFork": "+ フォーク追加",

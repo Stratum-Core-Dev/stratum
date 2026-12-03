@@ -5479,6 +5479,12 @@
     }
   }
   document.getElementById('btnCheckUpdatesNow')?.addEventListener('click', () => checkOtaUpdates(true));
+  document.getElementById('btnOpenGithub')?.addEventListener('click', () => {
+    api('/api/system/open-folder', { method: 'POST', body: JSON.stringify({ target: 'external_url', url: 'https://github.com/Stratum-Core-Dev/stratum' }) }).catch(() => {});
+  });
+  document.getElementById('btnOpenSupport')?.addEventListener('click', () => {
+    api('/api/system/open-folder', { method: 'POST', body: JSON.stringify({ target: 'external_url', url: 'https://stratum-core.com/#support' }) }).catch(() => {});
+  });
   i18n.onChange(() => {
     syncTopUpdatePill();
     updateSidebarLiveSummary();

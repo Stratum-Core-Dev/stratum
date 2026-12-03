@@ -211,6 +211,7 @@
   "settings.paths.open": "Open",
   "settings.footer.version": "STRATUM {{ver}} • Open Beta",
   "settings.btn.reset": "Reset Defaults",
+  "settings.btn.support": "☕ Support",
   "settings.btn.close": "Done",
   "arch.filter.fork": "FORK",
   "arch.btn.addFork": "+ Fork Mod",
