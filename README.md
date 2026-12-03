@@ -88,7 +88,8 @@ Measured live with a stopwatch on the same Windows 11 PC running **The Elder Scr
 
 STRATUM is free and open-source software with zero ads and zero paywalls on local features. If STRATUM saves you time, disk space, or crashes and you'd like to buy the author a coffee to support continued beta development:
 
-- **Support / Coffee:** [https://stratum-core.com](https://stratum-core.com) *(GitHub Sponsors & Patreon links available via the Sponsor button above)*
+- **GitHub Sponsors (one-time & monthly coffee, 0% GitHub fee):** [https://github.com/sponsors/BocharovES](https://github.com/sponsors/BocharovES)
+- **Patreon:** [https://www.patreon.com/StratumCoreDev](https://www.patreon.com/StratumCoreDev)
 
 Every star ⭐, bug report, live test on a new game, or cup of coffee helps keep development moving fast!
 
@@ -121,5 +122,5 @@ STRATUM is open-source software licensed under the **GNU Affero General Public L
   - **📋 Каталожная бета (`engines/catalog.json`, ждём отзывы игроков):**
     - **Fallout: New Vegas**, **Oblivion Remastered**, **Hogwarts Legacy**, **Kingdom Come: Deliverance II**, **Elden Ring**, **Stardew Valley**.
 - **Официальный сайт и загрузки:** [https://stratum-core.com](https://stratum-core.com)
-- **Поддержать разработку на кофе ☕:** добровольная поддержка через [stratum-core.com](https://stratum-core.com) *(или кнопку `Sponsor` в шапке GitHub)*.
+- **Поддержать разработку на кофе ☕:** добровольная поддержка через **[GitHub Sponsors](https://github.com/sponsors/BocharovES)** или **[Patreon](https://www.patreon.com/StratumCoreDev)** *(все локальные функции навсегда бесплатны)*.
 - **Лицензия:** **GNU AGPLv3** (открытый исходный код; для коммерческих / закрытых White-Label решений доступно коммерческое лицензирование через [stratum-core.com](https://stratum-core.com)).
