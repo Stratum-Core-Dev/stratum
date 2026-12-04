@@ -9,7 +9,7 @@
   <a href="#russian--описание-на-русском"><strong>Русская версия</strong></a>
 </p>
 
-> **Active Beta (`v1.7.0-beta` — Body Studio):** STRATUM is in **active beta development** — I am continuously testing it across real games, improving performance, and expanding modular engine support via JSON archetypes (`59+` games across `12` engine families). New in `v1.7.0`: built-in **STRATUM Body Studio** (human-friendly BodySlide VFS bridge with visual preset cards, BodyGen/OBody Zeroed Sliders advisor, and isolated 1-click `.nif`/`.tri` VFS output layer). Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
+> **Active Beta (`v1.7.1-beta` — Body Studio):** STRATUM is in **active beta development** — I am continuously testing it across real games, improving performance, and expanding modular engine support via JSON archetypes (`59+` games across `12` engine families). New in `v1.7.x`: built-in **STRATUM Body Studio** (human-friendly BodySlide VFS bridge with visual preset cards, BodyGen/OBody Zeroed Sliders advisor, and isolated 1-click `.nif`/`.tri` VFS output layer). Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
 
 ---
 

@@ -37,8 +37,8 @@ $css = Get-Content -LiteralPath "$root\ui\web\styles.css" -Raw -Encoding UTF8
 $js  = Get-Content -LiteralPath "$root\ui\web\app.js" -Raw -Encoding UTF8
 
 Assert-BS ($idx -match 'id="archBodyStudioBtn"' -and $idx -match 'id="playerBodyStudioBtn"' -and $idx -match 'id="bodyStudioModal"') "T1a: index.html has ribbon, dock buttons and #bodyStudioModal"
-Assert-BS ($idx -match 'styles\.css\?v=170' -and $idx -match 'app\.js\?v=170') "T1b: index.html cache-buster bumped to v=170"
-Assert-BS ($css -match '\.bs-modal-panel' -and $css -match '\.bs-preset-card' -and $css -match '\.ribbon-rose') "T1c: styles.css defines Body Studio styles"
+Assert-BS ($idx -match 'styles\.css\?v=17\d' -and $idx -match 'app\.js\?v=17\d') "T1b: index.html cache-buster bumped to v=17x"
+Assert-BS ($css -match '#bodyStudioModal\s*\{[^}]*position:\s*fixed' -and $css -match '\.bs-modal-panel' -and $css -match '\.bs-preset-card' -and $css -match '\.ribbon-rose') "T1c: styles.css defines fixed #bodyStudioModal overlay and Body Studio styles"
 Assert-BS ($js -match 'function openBodyStudioModal' -and $js -match '/api/bodystudio/inspect' -and $js -match '/api/bodystudio/build' -and $js -match '/api/bodystudio/open-gui') "T1d: app.js wires all Body Studio endpoints"
 
 $badEsc = Select-String -Path "$root\ui\web\app.js" -Pattern '(?<![A-Za-z0-9_])esc\('

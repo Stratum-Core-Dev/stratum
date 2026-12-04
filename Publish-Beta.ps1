@@ -136,7 +136,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — STRATUM Body Studio (Native Human-Friendly BodySlide VFS Bridge): visually pick body presets (with Bust/Waist/Hips indicators and automatic BodyGen/OBody Zeroed Sliders advisor) and outfits across all active VFS mods, batch-build .nif + .tri morphs silently inside StratumVFS into an isolated top VFS layer (mods_generated/BodySlide_Output) with 1-click rollback, plus 1-click working BodySlide GUI launch across all 9 Creation/Gamebryo titles."
+    changelogEn    = "STRATUM v$version ($Channel) — Body Studio Modal Overlay Hotfix: fixes #bodyStudioModal CSS positioning (position: fixed; inset: 0; z-index: 2600; backdrop blur) so clicking Body Studio cleanly centers the dialog over the workspace instead of collapsing the mod list."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

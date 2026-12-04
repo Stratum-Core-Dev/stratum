@@ -4,8 +4,8 @@
 
 #define STRATUM_VERSION_MAJOR 1
 #define STRATUM_VERSION_MINOR 7
-#define STRATUM_VERSION_PATCH 0
-#define STRATUM_VERSION_STR   "1.7.0"
-#define STRATUM_VERSION_FULL  "1.7.0-beta"
+#define STRATUM_VERSION_PATCH 1
+#define STRATUM_VERSION_STR   "1.7.1"
+#define STRATUM_VERSION_FULL  "1.7.1-beta"
 #define STRATUM_OTA_CHANNEL   "beta"
 #define STRATUM_API_BASE_URL  "https://api.stratum-core.com"
