@@ -58,7 +58,7 @@ Assert-T161 $allEqual "T1d: 100% key parity across all 8 locales (keys=$baseCnt 
 
 # T2: Required Batch Direct DOM IDs & clean Translations panel
 $html = [IO.File]::ReadAllText("$root\ui\web\index.html", [Text.UTF8Encoding]::new($false))
-$reqHtml = @('id="btnExtDownloadAllDirect"', 'id="btnExtStopDirect"', 'styles.css?v=166', 'app.js?v=166')
+$reqHtml = @('id="btnExtDownloadAllDirect"', 'id="btnExtStopDirect"', 'styles.css?v=167', 'app.js?v=167')
 $missHtml = $reqHtml | Where-Object { $html.IndexOf($_) -lt 0 }
 Assert-T161 ($missHtml.Count -eq 0) "T2a: Batch Direct DOM elements present in index.html (missing=$($missHtml -join ','))"
 Assert-T161 (($html.IndexOf('gmPanelCard') -lt 0) -and ($html.IndexOf('btnTransGamerMods') -lt 0)) "T2b: Removed experimental Gamer-Mods panel cleanly absent from index.html"

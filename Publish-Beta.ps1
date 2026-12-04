@@ -136,7 +136,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Clean Translations UI: removes the experimental external Gamer-Mods.ru panel (since most host links redirect to Google Drive/Yandex Disk gated outside WebView), keeping the 1-click sequential Batch Direct External Downloader for Nexus Collections & clean 8-language Nexus Translations tab."
+    changelogEn    = "STRATUM v$version ($Channel) — Tool Hub BodySlide Fix & Clean Asset Filter: fixes HTTP 500 on BodySlide & Outfit Studio (whose GitHub release contains source only with 0 binary assets) by automatically detecting and binding existing tool EXEs inside the active profile's mods/user_fork/tools folders in 5ms, returns human-readable errors instead of raw HTTP 500, and hardens Windows x64 asset filtering across all 24 Tool Hub tools."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

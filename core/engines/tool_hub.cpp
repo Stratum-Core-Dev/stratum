@@ -87,6 +87,39 @@ std::wstring FindFirstMatchingExeRec(const std::wstring& rootDir, const std::vec
     return (depth == 0) ? anyExe : std::wstring{};
 }
 
+std::wstring FindExactCandidateExeRec(const std::wstring& dir,
+                                      const std::vector<std::string>& candidates,
+                                      int depth,
+                                      int maxDepth) {
+    if (depth > maxDepth || candidates.empty()) return {};
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW(ToLongPathW(dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    std::vector<std::wstring> subDirs;
+    do {
+        if (fd.cFileName[0] == L'.' &&
+            (fd.cFileName[1] == 0 || (fd.cFileName[1] == L'.' && fd.cFileName[2] == 0))) continue;
+        std::wstring full = dir + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (depth < maxDepth) subDirs.push_back(full);
+        } else {
+            std::wstring low = ToLowW(fd.cFileName);
+            for (const auto& c : candidates) {
+                if (low == ToLowW(Utf8ToWide(c))) {
+                    FindClose(h);
+                    return full;
+                }
+            }
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    for (const auto& sd : subDirs) {
+        std::wstring found = FindExactCandidateExeRec(sd, candidates, depth + 1, maxDepth);
+        if (!found.empty()) return found;
+    }
+    return {};
+}
+
 struct HttpFetchRes {
     bool ok = false;
     int statusCode = 0;
@@ -287,10 +320,13 @@ bool ExtractArchiveWindows(const std::wstring& archivePath, const std::wstring& 
 }
 
 bool MatchesAssetFilter(const std::string& assetNameLow, const std::string& filterExpr) {
-    // Reject signatures, checksums, and non-Windows builds
+    // Reject signatures, checksums, debug symbols, source tarballs, and non-Windows builds
     if (assetNameLow.ends_with(".sha256") || assetNameLow.ends_with(".sig") || assetNameLow.ends_with(".asc") ||
+        assetNameLow.ends_with(".appimage") || assetNameLow.ends_with(".msi") ||
         assetNameLow.find("linux") != std::string::npos || assetNameLow.find("macos") != std::string::npos ||
-        assetNameLow.find("darwin") != std::string::npos || assetNameLow.find("osx") != std::string::npos) {
+        assetNameLow.find("darwin") != std::string::npos || assetNameLow.find("osx") != std::string::npos ||
+        assetNameLow.find("-pdb") != std::string::npos || assetNameLow.find("symbols") != std::string::npos ||
+        assetNameLow.find("python.source") != std::string::npos || assetNameLow.find("arm64") != std::string::npos) {
         return false;
     }
     if (filterExpr.empty()) {
@@ -416,8 +452,45 @@ ToolHubInstallResult InstallToolFromHub(const std::wstring& workspaceRoot,
     while (!apiBase.empty() && apiBase.back() == '/') apiBase.pop_back();
     std::string relUrl = apiBase + "/repos/" + found->githubRepo + "/releases/latest";
 
+    auto tryLocalProfileFallback = [&](const std::string& fallbackReason) -> bool {
+        if (found->installMode != "tool_exe" || found->exeCandidates.empty()) return false;
+        std::wstring localExe;
+        if (!profileDir.empty()) {
+            localExe = FindExactCandidateExeRec(profileDir + L"\\mods", found->exeCandidates, 0, 4);
+            if (localExe.empty()) {
+                localExe = FindExactCandidateExeRec(profileDir + L"\\user_fork", found->exeCandidates, 0, 4);
+            }
+        }
+        if (localExe.empty()) {
+            localExe = FindExactCandidateExeRec(workspaceRoot + L"\\tools\\" + Utf8ToWide(found->id), found->exeCandidates, 0, 3);
+        }
+        if (localExe.empty()) return false;
+
+        std::wstring metaDir = workspaceRoot + L"\\tools\\" + Utf8ToWide(found->id);
+        EnsureDirectoriesW(metaDir);
+        res.version         = "local-profile";
+        res.assetName       = WideToUtf8(localExe.substr(localExe.find_last_of(L"\\/") + 1));
+        res.installedDir    = WideToUtf8(ParentDirW(localExe));
+        res.resolvedExePath = WideToUtf8(localExe);
+
+        JsonValue::Object meta;
+        meta["id"]            = found->id;
+        meta["name"]          = found->name;
+        meta["version"]       = res.version;
+        meta["assetName"]     = res.assetName;
+        meta["engineId"]      = engineId;
+        meta["archetype"]     = archetype;
+        meta["installMode"]   = found->installMode;
+        meta["installedPath"] = res.resolvedExePath;
+        meta["source"]        = fallbackReason;
+        WriteUtf8File(metaDir + L"\\.stratum_tool_meta.json", SerializeJson(meta, 2));
+        res.ok = true;
+        return true;
+    };
+
     auto metaFetch = WinHttpFetch(relUrl, L"");
     if (!metaFetch.ok) {
+        if (tryLocalProfileFallback("github_unavailable")) return res;
         res.error = "github_release_fetch_failed:" + metaFetch.error;
         return res;
     }
@@ -425,6 +498,7 @@ ToolHubInstallResult InstallToolFromHub(const std::wstring& workspaceRoot,
     JsonValue rj;
     std::string perr;
     if (!ParseJson(metaFetch.body, rj, perr) || !rj.isObject()) {
+        if (tryLocalProfileFallback("invalid_release_json")) return res;
         res.error = "invalid_release_json";
         return res;
     }
@@ -433,6 +507,7 @@ ToolHubInstallResult InstallToolFromHub(const std::wstring& workspaceRoot,
 
     const JsonValue* assets = rj.get("assets");
     if (!assets || !assets->isArray() || assets->asArray().empty()) {
+        if (tryLocalProfileFallback("github_source_only_release")) return res;
         res.error = "no_release_assets";
         return res;
     }

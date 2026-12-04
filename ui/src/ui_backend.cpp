@@ -6687,6 +6687,10 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             }
         }
 
+        if (!res.ok && res.error == "no_release_assets") {
+            res.error = "Автор утилиты выкладывает готовые .exe только на Nexus Mods (на GitHub только исходный код). Установи мод в профиль — STRATUM автоматически найдёт и привяжет .exe в 1 клик!";
+        }
+
         JsonValue::Object resp;
         resp["ok"]              = res.ok;
         resp["toolId"]          = res.toolId;
@@ -6700,7 +6704,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["resolvedExePath"] = res.resolvedExePath;
         resp["mountedLayerDir"] = res.mountedLayerDir;
         if (!res.error.empty()) resp["error"] = res.error;
-        SendHttpResponse(s, res.ok ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
         closesocket(s);
         return;
     }
