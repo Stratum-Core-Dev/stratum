@@ -136,7 +136,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — 'TACTILE' UI Overhaul, 4K/HiDPI Per-Monitor Scaling & 7z/RAR Support: live procedural chassis texture switcher (Carbon 3K / Brushed Titanium / Geo-Slate) shining through smoked glass with cursor-reactive specular sheen, full-monolith per-game accent themes (Skyrim Aurora, Bannerlord Molten Gold, Night City Neon, Zone Amber, Arcane Gold), collapsible right 3D VFS panel (+338 px workspace) with etched SVG patterns on every 3D plate, revamped Home screen with offline procedural Hero canvas (0% idle GPU when inactive), custom modpack screenshot cover upload & 1-click My Modpacks deck, single-row labeled tools ribbon in My Mods, 3-step starter guide for empty modpacks, native Per-Monitor DPI + WM_DPICHANGED + 4K TV (150-300%) auto-fit scaling, Skyrim AE _resourcepack.esl master recognition in Smart Sorter v2, and .7z/.rar archive extraction in Official Tool Hub & .stratumlist."
+    changelogEn    = "STRATUM v$version ($Channel) — 1-Click Batch Direct External Downloader & Gamer-Mods.ru Russian Translation Search: sequentially downloads all missing direct external collection archives (e.g. 44 GitHub Releases mods in Fallout's Ultimate Adventure AE) in one click with live per-file MB/s progress, Stop button & automatic VFS unpack/apply; plus built-in Gamer-Mods.ru search (manual & modlist auto-scan by game category with 24h local cache), persistent-cookie built-in download browser routing archives into translations_dl\\, and 1-click safe VFS mounting into mods_translations\\ru\\ with automatic string forwarding."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

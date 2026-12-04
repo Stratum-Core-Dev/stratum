@@ -1735,7 +1735,7 @@
     if (viewName === 'engines') loadEngines(false);
     if (viewName === 'configs') { loadConfigFiles(false); loadFomodMemory(); }
     if (viewName === 'nexus') loadNexusAccount(true);
-    if (viewName === 'translations') { syncTranslationsHeader(); checkRunningTranslationJob(); }
+    if (viewName === 'translations') { syncTranslationsHeader(); checkRunningTranslationJob(); refreshGamerModsPending(); }
     syncGameRailActive();
     if (typeof updateSidebarLiveSummary === 'function') updateSidebarLiveSummary();
     if (typeof syncHeroCanvasLoop === 'function') syncHeroCanvasLoop();
@@ -3321,6 +3321,8 @@
 
   // ---- EXTERNAL NON-NEXUS MODS (BUNDLED / DIRECT / BROWSE: LOVERSLAB, DISCORD, ETC.) ----
   let extListExpanded = false;
+  let extBatchRunning = false;
+  let extBatchCancel  = false;
   async function loadProfileExternalMods() {
     const box  = document.getElementById('playerExternalModsBox');
     const ttl  = document.getElementById('playerExtTitle');
@@ -3342,6 +3344,7 @@
       box.classList.remove('hidden');
       const allExt = [...directs, ...browses];
       const foundCnt = allExt.filter(x => x.installed).length;
+      const missingDirects = directs.filter(x => !x.installed && x.resourceUrl && /^https?:\/\//i.test(x.resourceUrl));
       if (ttl) {
         ttl.textContent = allExt.length
           ? L(`Внешние моды коллекции (не с Nexus): найдено ${foundCnt} / ${allExt.length}`, `External Non-Nexus Mods: ${foundCnt} / ${allExt.length} found`)
@@ -3353,6 +3356,94 @@
         if (directs.length) parts.push(L(`⬇ Прямых ссылок: ${directs.length}`, `⬇ Direct URLs: ${directs.length}`));
         if (browses.length) parts.push(L(`🔗 Ручных (LoversLab/Discord/др.): ${browses.length} — положите архивы в manual_mods\\`, `🔗 Manual links: ${browses.length} — drop archives into manual_mods\\`));
         sub.textContent = parts.join(' • ');
+      }
+
+      // 1-Click Sequential Batch Downloader for ALL missing Direct External URLs + Auto-Apply!
+      const btnDlAll  = document.getElementById('btnExtDownloadAllDirect');
+      const btnStopDl = document.getElementById('btnExtStopDirect');
+      if (btnStopDl) {
+        btnStopDl.classList.toggle('hidden', !extBatchRunning);
+        btnStopDl.textContent = L('✕ Стоп', '✕ Stop');
+        btnStopDl.onclick = () => {
+          extBatchCancel = true;
+          btnStopDl.disabled = true;
+          showToast(L('Останавливаю очередь после текущего файла...', 'Stopping queue after current file...'));
+        };
+      }
+      if (btnDlAll) {
+        if (missingDirects.length > 0 && !extBatchRunning) {
+          btnDlAll.classList.remove('hidden');
+          btnDlAll.disabled = false;
+          btnDlAll.textContent = L(`⬇ Скачать все прямые (${missingDirects.length})`, `⬇ Download All Direct (${missingDirects.length})`);
+          btnDlAll.onclick = async () => {
+            if (extBatchRunning) return;
+            extBatchRunning = true;
+            extBatchCancel  = false;
+            btnDlAll.classList.add('hidden');
+            if (btnStopDl) { btnStopDl.classList.remove('hidden'); btnStopDl.disabled = false; }
+            if (prog) prog.classList.remove('hidden');
+            let okCnt = 0, failCnt = 0;
+            const total = missingDirects.length;
+            try {
+              for (let idx = 0; idx < total; idx++) {
+                if (extBatchCancel) break;
+                const item = missingDirects[idx];
+                if (prog) prog.textContent = L(`[${idx + 1}/${total}] ⬇ Загрузка ${item.name}...`, `[${idx + 1}/${total}] ⬇ Downloading ${item.name}...`);
+                let started = false;
+                try {
+                  const st = await api('/api/profile/download-direct', {
+                    method: 'POST', body: JSON.stringify({ profileId: reqPid, url: item.resourceUrl, name: item.name })
+                  });
+                  started = Boolean(st && st.ok);
+                } catch (_) { started = false; }
+                if (!started) { failCnt++; continue; }
+                while (true) {
+                  await new Promise(res => setTimeout(res, 350));
+                  const ps = await api('/api/profile/download-direct/status').catch(() => null);
+                  if (!ps) continue;
+                  if (ps.running) {
+                    const pct = ps.totalBytes > 0 ? Math.round((ps.downloadedBytes / ps.totalBytes) * 100) : 0;
+                    if (prog) prog.textContent = `[${idx + 1}/${total}] ⬇ ${ps.name}: ${formatBytes(ps.downloadedBytes)} / ${ps.totalBytes > 0 ? formatBytes(ps.totalBytes) : '?'} (${pct}%) • ${(Number(ps.speedMBs || 0) / 10).toFixed(1)} MB/s`;
+                  } else {
+                    if (ps.ok) okCnt++; else failCnt++;
+                    break;
+                  }
+                }
+              }
+              if (okCnt > 0 && !extBatchCancel) {
+                if (prog) prog.textContent = L(`⚙ Скачано ${okCnt}/${total} (ошибок: ${failCnt}) — автоматически распаковываю и подключаю в VFS...`, `⚙ Downloaded ${okCnt}/${total} (failed: ${failCnt}) — auto-extracting & mounting into VFS...`);
+                try {
+                  const ar = await api('/api/nexus/collection/apply-manifest', {
+                    method: 'POST', body: JSON.stringify({ profileId: reqPid })
+                  });
+                  if (ar && ar.ok) {
+                    showToast(L(
+                      `✓ Готово! Скачано ${okCnt}/${total}, подключено плагинов: ${ar.pluginsEnabled || 0}!`,
+                      `✓ Done! Downloaded ${okCnt}/${total}, mounted ${ar.pluginsEnabled || 0} plugins!`
+                    ));
+                    await loadLayers(true);
+                  } else {
+                    showToast(L(`Скачано ${okCnt}/${total} — нажми «⚙ Подхватить и настроить»`, `Downloaded ${okCnt}/${total} — click Apply & Auto-Configure`));
+                  }
+                } catch (_) {
+                  showToast(L(`Скачано ${okCnt}/${total} — нажми «⚙ Подхватить и настроить»`, `Downloaded ${okCnt}/${total} — click Apply & Auto-Configure`));
+                }
+              } else {
+                showToast(extBatchCancel
+                  ? L(`Очередь остановлена: скачано ${okCnt}/${total}`, `Queue stopped: downloaded ${okCnt}/${total}`)
+                  : L(`Загрузка завершена: скачано ${okCnt}/${total}, ошибок: ${failCnt}`, `Download finished: ${okCnt}/${total} ok, ${failCnt} failed`));
+              }
+            } finally {
+              extBatchRunning = false;
+              extBatchCancel  = false;
+              if (prog) prog.classList.add('hidden');
+              if (btnStopDl) btnStopDl.classList.add('hidden');
+              loadProfileExternalMods();
+            }
+          };
+        } else {
+          btnDlAll.classList.add('hidden');
+        }
       }
 
       const btnBrowser = document.getElementById('btnExtOpenBrowser');
@@ -6653,6 +6744,274 @@
           }
         }
       } catch (_) {}
+    };
+  }
+
+  // ---- GAMER-MODS.RU RUSSIAN TRANSLATION SEARCH & BUILT-IN BROWSER INSTALLER (v1.6.1) ----
+  let gmMatches = [];
+  const gmSelectedUrls = new Set();
+  let gmPendingCount = 0;
+  let gmBrowserPollTimer = null;
+
+  function updateGmOpenBrowserBtn() {
+    const btn = document.getElementById('btnGmOpenBrowser');
+    if (!btn) return;
+    const cnt = gmSelectedUrls.size;
+    btn.disabled = cnt === 0;
+    btn.textContent = cnt > 0
+      ? t('gm.btn.openBrowser', { count: cnt })
+      : t('gm.btn.openBrowserZero');
+  }
+
+  async function refreshGamerModsPending() {
+    if (!state.activeProfileId) return;
+    try {
+      const r = await api(`/api/translations/gamermods/pending?profileId=${encodeURIComponent(state.activeProfileId)}`);
+      gmPendingCount = (r && r.ok) ? Number(r.count || 0) : 0;
+    } catch (_) {
+      gmPendingCount = 0;
+    }
+    const btnApply = document.getElementById('btnGmApplyPending');
+    if (btnApply) {
+      btnApply.disabled = gmPendingCount === 0;
+      btnApply.classList.toggle('gm-pending-pulse', gmPendingCount > 0);
+      btnApply.textContent = gmPendingCount > 0
+        ? t('gm.btn.apply', { count: gmPendingCount })
+        : t('gm.btn.applyZero');
+    }
+    const btnTop = document.getElementById('btnTransGamerMods');
+    if (btnTop) {
+      const baseLabel = t('gm.btn.open');
+      btnTop.textContent = gmPendingCount > 0 ? `${baseLabel} (${gmPendingCount})` : baseLabel;
+    }
+  }
+
+  async function openGmItemsInBrowser(items) {
+    if (!items || !items.length || !state.activeProfileId) return;
+    try {
+      const payload = {
+        profileId: state.activeProfileId,
+        destSubdir: 'translations_dl',
+        language: (typeof i18n !== 'undefined' && i18n.currentCode) ? i18n.currentCode : 'ru',
+        startIndex: 0,
+        items: items.map(m => ({
+          name: m.gmTitle || m.modName || 'Gamer-Mods',
+          expectedFilename: ((m.modName || m.gmTitle || 'translation').replace(/[\\/:*?"<>|]/g, '_')) + '.zip',
+          url: m.gmUrl,
+          instructions: t('gm.browserInstructions')
+        }))
+      };
+      const r = await api('/api/browser/open', { method: 'POST', body: JSON.stringify(payload) });
+      if (r && r.ok) {
+        showToast(t('gm.toast.browserOpened', { count: items.length }));
+        if (gmBrowserPollTimer) clearInterval(gmBrowserPollTimer);
+        gmBrowserPollTimer = setInterval(async () => {
+          await refreshGamerModsPending();
+          try {
+            const bs = await api('/api/browser/status');
+            if (bs && !bs.open) {
+              clearInterval(gmBrowserPollTimer);
+              gmBrowserPollTimer = null;
+              await refreshGamerModsPending();
+            }
+          } catch (_) {}
+        }, 1500);
+      } else {
+        showToast(t('gm.toast.browserFail'));
+      }
+    } catch (_) {
+      showToast(t('gm.toast.browserFail'));
+    }
+  }
+
+  function renderGmMatches() {
+    const list = document.getElementById('gmMatchesList');
+    if (!list) return;
+    if (!gmMatches.length) {
+      list.classList.add('hidden');
+      list.innerHTML = '';
+      updateGmOpenBrowserBtn();
+      return;
+    }
+    list.classList.remove('hidden');
+    list.innerHTML = gmMatches.map((m, idx) => {
+      const checked = gmSelectedUrls.has(m.gmUrl) ? 'checked' : '';
+      let shortPath = m.gmUrl || '';
+      try { shortPath = new URL(m.gmUrl).pathname; } catch (_) {}
+      return `
+        <div class="gm-row">
+          <input type="checkbox" class="trans-chk gm-chk" data-idx="${idx}" ${checked} />
+          <div class="trans-cell">
+            <span class="trans-mod-name" title="${esc(m.modName)}">${esc(m.modName)}</span>
+          </div>
+          <div class="trans-arrow">→</div>
+          <div class="trans-cell">
+            <span class="trans-mod-name" title="${esc(m.gmTitle)}">${esc(m.gmTitle)}</span>
+            <span class="trans-mod-sub" title="${esc(m.gmUrl)}">${esc(shortPath)}</span>
+          </div>
+          <span class="gm-score-pill">${Number(m.score || 100)}%</span>
+          <button class="action-btn ghost small gm-open-one" data-idx="${idx}" title="${esc(m.gmUrl)}">🌐</button>
+        </div>
+      `;
+    }).join('');
+    list.querySelectorAll('.gm-chk').forEach(chk => {
+      chk.onchange = () => {
+        const m = gmMatches[Number(chk.dataset.idx)];
+        if (!m) return;
+        if (chk.checked) gmSelectedUrls.add(m.gmUrl);
+        else gmSelectedUrls.delete(m.gmUrl);
+        updateGmOpenBrowserBtn();
+      };
+    });
+    list.querySelectorAll('.gm-open-one').forEach(btn => {
+      btn.onclick = () => {
+        const m = gmMatches[Number(btn.dataset.idx)];
+        if (m) openGmItemsInBrowser([m]);
+      };
+    });
+    updateGmOpenBrowserBtn();
+  }
+
+  async function runGamerModsSearch(manualQuery) {
+    if (!state.activeProfileId) return;
+    const btnSearch = document.getElementById('btnGmSearchManual');
+    const btnAuto   = document.getElementById('btnGmAutoScan');
+    const stLine    = document.getElementById('gmStatusLine');
+    const catBadge  = document.getElementById('gmCatBadge');
+    if (btnSearch) btnSearch.disabled = true;
+    if (btnAuto)   btnAuto.disabled   = true;
+    if (stLine) stLine.textContent = manualQuery
+      ? t('gm.status.searchingOne', { query: manualQuery })
+      : t('gm.status.scanningAuto');
+    try {
+      const r = await api('/api/translations/gamermods/search', {
+        method: 'POST',
+        body: JSON.stringify({
+          profileId: state.activeProfileId,
+          query: manualQuery || '',
+          maxMods: 30
+        })
+      });
+      if (r && r.ok) {
+        if (catBadge) catBadge.textContent = r.category || '/load/';
+        gmMatches = Array.isArray(r.matches) ? r.matches : [];
+        gmSelectedUrls.clear();
+        if (!manualQuery) {
+          let pre = 0;
+          for (const m of gmMatches) {
+            if ((m.score || 0) >= 85 && pre < 10) {
+              gmSelectedUrls.add(m.gmUrl);
+              pre++;
+            }
+          }
+        }
+        renderGmMatches();
+        if (stLine) {
+          stLine.textContent = gmMatches.length
+            ? t('gm.status.found', { count: gmMatches.length, scanned: r.scannedMods || gmMatches.length })
+            : t('gm.status.none');
+        }
+        await refreshGamerModsPending();
+      } else {
+        if (stLine) stLine.textContent = t('gm.status.error');
+      }
+    } catch (_) {
+      if (stLine) stLine.textContent = t('gm.status.error');
+    } finally {
+      if (btnSearch) btnSearch.disabled = false;
+      if (btnAuto)   btnAuto.disabled   = false;
+    }
+  }
+
+  const btnTransGamerMods = document.getElementById('btnTransGamerMods');
+  if (btnTransGamerMods) {
+    btnTransGamerMods.onclick = () => {
+      const card = document.getElementById('gmPanelCard');
+      if (!card) return;
+      const nowHidden = card.classList.toggle('hidden');
+      if (!nowHidden) {
+        refreshGamerModsPending();
+        const inp = document.getElementById('gmSearchInput');
+        if (inp) inp.focus();
+      }
+    };
+  }
+  const btnGmClose = document.getElementById('btnGmClose');
+  if (btnGmClose) {
+    btnGmClose.onclick = () => {
+      const card = document.getElementById('gmPanelCard');
+      if (card) card.classList.add('hidden');
+    };
+  }
+  const inpGmSearch = document.getElementById('gmSearchInput');
+  const btnGmSearchManual = document.getElementById('btnGmSearchManual');
+  if (btnGmSearchManual) {
+    btnGmSearchManual.onclick = () => {
+      const q = (inpGmSearch ? inpGmSearch.value : '').trim();
+      if (!q) {
+        showToast(t('gm.toast.enterQuery'));
+        if (inpGmSearch) inpGmSearch.focus();
+        return;
+      }
+      runGamerModsSearch(q);
+    };
+  }
+  if (inpGmSearch) {
+    inpGmSearch.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const q = inpGmSearch.value.trim();
+        if (q) runGamerModsSearch(q);
+      }
+    });
+  }
+  const btnGmAutoScan = document.getElementById('btnGmAutoScan');
+  if (btnGmAutoScan) btnGmAutoScan.onclick = () => runGamerModsSearch('');
+
+  const btnGmOpenBrowser = document.getElementById('btnGmOpenBrowser');
+  if (btnGmOpenBrowser) {
+    btnGmOpenBrowser.onclick = () => {
+      const chosen = gmMatches.filter(m => gmSelectedUrls.has(m.gmUrl));
+      if (chosen.length) openGmItemsInBrowser(chosen);
+    };
+  }
+
+  const btnGmOpenDir = document.getElementById('btnGmOpenDir');
+  if (btnGmOpenDir) {
+    btnGmOpenDir.onclick = () => {
+      api('/api/system/open-folder', {
+        method: 'POST',
+        body: JSON.stringify({ profileId: state.activeProfileId, target: 'translations_dl' })
+      }).catch(() => {});
+    };
+  }
+
+  const btnGmApplyPending = document.getElementById('btnGmApplyPending');
+  if (btnGmApplyPending) {
+    btnGmApplyPending.onclick = async () => {
+      if (!state.activeProfileId) return;
+      btnGmApplyPending.disabled = true;
+      showToast(t('gm.toast.applying'));
+      try {
+        const r = await api('/api/translations/gamermods/apply', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId, language: 'ru' })
+        });
+        if (r && r.ok) {
+          showToast(t('gm.toast.applied', {
+            extracted: r.extracted || 0,
+            mounted: r.mounted || 0,
+            strings: formatNumber(r.forwardedStrings || 0)
+          }));
+          await loadLayers(true);
+        } else {
+          showToast(t('gm.toast.applyFail'));
+        }
+      } catch (_) {
+        showToast(t('gm.toast.applyFail'));
+      } finally {
+        await refreshGamerModsPending();
+      }
     };
   }
 

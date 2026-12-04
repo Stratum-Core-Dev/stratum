@@ -47,6 +47,7 @@
 #include <set>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 using namespace stratum::pack;
@@ -9902,8 +9903,11 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             req.profileId = !pid.empty() ? pid : "wabbajack";
             req.destDir   = Utf8ToWide(customDestU8);
         } else if (hasProf) {
+            std::string subDir = jb.get("destSubdir") ? TrimA(jb.get("destSubdir")->asString()) : "";
             req.profileId = pi.id;
-            req.destDir   = pi.profileDir + L"\\manual_mods";
+            req.destDir   = (subDir == "translations_dl")
+                ? (pi.profileDir + L"\\translations_dl")
+                : (pi.profileDir + L"\\manual_mods");
         } else {
             SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
             closesocket(s);
@@ -10670,6 +10674,519 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         for (const auto& pn : fr.patchedPlugins) pArr.push_back(pn);
         resp["patchedPlugins"] = std::move(pArr);
         SendHttpResponse(s, fr.ok ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    // ---- GAMER-MODS.RU TRANSLATION SEARCH, PENDING DOWNLOADS & AUTO-MOUNT ----
+    if (path == "/api/translations/gamermods/pending" && method == "GET") {
+        std::string pid = query.count("profileId") ? query["profileId"] : "";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
+            closesocket(s);
+            return;
+        }
+        std::wstring dlDir = pi.profileDir + L"\\translations_dl";
+        JsonValue::Array filesArr;
+        WIN32_FIND_DATAW fd{};
+        HANDLE hF = FindFirstFileW(ToLongPathW(dlDir + L"\\*").c_str(), &fd);
+        if (hF != INVALID_HANDLE_VALUE) {
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                std::string fn = WideToUtf8(fd.cFileName);
+                std::string low = fn;
+                for (char& c : low) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (low.ends_with(".zip") || low.ends_with(".7z") || low.ends_with(".rar")) {
+                    filesArr.push_back(fn);
+                }
+            } while (FindNextFileW(hF, &fd));
+            FindClose(hF);
+        }
+        JsonValue::Object resp;
+        resp["ok"]    = true;
+        resp["count"] = static_cast<uint64_t>(filesArr.size());
+        resp["dir"]   = WideToUtf8(dlDir);
+        resp["files"] = std::move(filesArr);
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/translations/gamermods/search" && method == "POST") {
+        JsonValue jb; std::string err;
+        ParseJson(body, jb, err);
+        std::string pid        = (jb.isObject() && jb.get("profileId"))  ? TrimA(jb.get("profileId")->asString())  : "";
+        std::string manualQ    = (jb.isObject() && jb.get("query"))      ? TrimA(jb.get("query")->asString())      : "";
+        std::string customHost = (jb.isObject() && jb.get("customHost")) ? TrimA(jb.get("customHost")->asString()) : "";
+        uint64_t maxMods       = (jb.isObject() && jb.get("maxMods"))    ? jb.get("maxMods")->asUint64(25)         : 25;
+        if (maxMods < 1) maxMods = 1;
+        if (maxMods > 45) maxMods = 45;
+
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
+            closesocket(s);
+            return;
+        }
+
+        auto toLowAscii = [](std::string x) {
+            for (char& c : x) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            return x;
+        };
+        auto gmCatForEngine = [&](const std::string& eng) -> std::string {
+            std::string e = toLowAscii(eng);
+            if (e == "fallout4") return "/load/fallout_4/";
+            if (e == "skyrimse" || e == "skyrimvr") return "/load/skyrim_se/";
+            if (e == "starfield") return "/load/starfield/";
+            if (e == "cyberpunk2077") return "/load/cyberpunk_2077/";
+            if (e == "bg3" || e == "baldursgate3") return "/load/baldurs_gate_3/";
+            if (e == "oblivion" || e == "oblivionremastered") return "/load/oblivion/";
+            if (e == "falloutnv") return "/load/fallout_new_vegas/";
+            if (e == "fallout3") return "/load/fallout_3/";
+            if (e == "witcher3") return "/load/vedmak_3/";
+            if (e == "stalker2") return "/load/stalker_2/";
+            if (e == "bannerlord") return "/load/mount_blade/";
+            if (e == "eldenring") return "/load/elden_ring/";
+            if (e == "kcd2") return "/load/kingdom_come/";
+            return "/load/";
+        };
+        auto urlEncForm = [](const std::string& sIn) -> std::string {
+            std::string o;
+            static const char* kHex = "0123456789ABCDEF";
+            for (unsigned char c : sIn) {
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+                    o.push_back(static_cast<char>(c));
+                } else if (c == ' ') {
+                    o.push_back('+');
+                } else {
+                    o.push_back('%');
+                    o.push_back(kHex[c >> 4]);
+                    o.push_back(kHex[c & 0x0F]);
+                }
+            }
+            return o;
+        };
+        auto decodeHtmlEnt = [](std::string sIn) -> std::string {
+            auto repAll = [&](const std::string& from, const std::string& to) {
+                size_t pos = 0;
+                while ((pos = sIn.find(from, pos)) != std::string::npos) {
+                    sIn.replace(pos, from.size(), to);
+                    pos += to.size();
+                }
+            };
+            repAll("&#124;", "|");
+            repAll("&amp;", "&");
+            repAll("&quot;", "\"");
+            repAll("&#39;", "'");
+            repAll("&apos;", "'");
+            repAll("&nbsp;", " ");
+            repAll("&lt;", "<");
+            repAll("&gt;", ">");
+            return TrimA(sIn);
+        };
+        auto tokenizeLow = [&](const std::string& sIn) -> std::vector<std::string> {
+            std::vector<std::string> toks;
+            std::string cur;
+            for (unsigned char c : sIn) {
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+                    cur.push_back(static_cast<char>((c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c));
+                } else {
+                    if (cur.size() >= 3 && cur != "the" && cur != "and" && cur != "for" && cur != "mod" && cur != "with" && cur != "main" && cur != "patch" && cur != "edition" && cur != "fallout" && cur != "skyrim") {
+                        toks.push_back(cur);
+                    }
+                    cur.clear();
+                }
+            }
+            if (cur.size() >= 3 && cur != "the" && cur != "and" && cur != "for" && cur != "mod" && cur != "with" && cur != "main" && cur != "patch" && cur != "edition" && cur != "fallout" && cur != "skyrim") {
+                toks.push_back(cur);
+            }
+            return toks;
+        };
+        auto cleanModQuery = [&](const std::string& rawName) -> std::string {
+            std::string s1 = rawName;
+            // Strip _f12345 / _t12345 suffixes, bracket tags [UI], (AE), version numbers
+            size_t uf = s1.rfind("_f");
+            if (uf != std::string::npos && uf + 2 < s1.size() && std::isdigit(static_cast<unsigned char>(s1[uf + 2]))) s1 = s1.substr(0, uf);
+            std::string out;
+            int depthB = 0, depthP = 0;
+            for (char c : s1) {
+                if (c == '[') { ++depthB; continue; }
+                if (c == ']') { if (depthB > 0) --depthB; continue; }
+                if (c == '(') { ++depthP; continue; }
+                if (c == ')') { if (depthP > 0) --depthP; continue; }
+                if (depthB > 0 || depthP > 0) continue;
+                out.push_back((c == '_' || c == '-') ? ' ' : c);
+            }
+            // Strip trailing version tokens like v1.2.3
+            std::istringstream iss(out);
+            std::vector<std::string> words;
+            std::string w;
+            while (iss >> w) {
+                std::string wl = toLowAscii(w);
+                if (wl.size() >= 2 && wl[0] == 'v' && std::isdigit(static_cast<unsigned char>(wl[1]))) break;
+                if (std::isdigit(static_cast<unsigned char>(wl[0])) && wl.find('.') != std::string::npos) break;
+                words.push_back(w);
+                if (words.size() >= 5) break;
+            }
+            std::string resQ;
+            for (size_t i = 0; i < words.size(); ++i) {
+                if (i) resQ.push_back(' ');
+                resQ += words[i];
+            }
+            return TrimA(resQ);
+        };
+
+        struct GmHit { std::string title; std::string url; };
+        auto postGamerModsSearch = [&](const std::string& qStr, const std::string& catPref) -> std::vector<GmHit> {
+            std::vector<GmHit> hits;
+            if (qStr.size() < 3) return hits;
+
+            std::wstring hostW = L"gamer-mods.ru";
+            INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
+            bool useTls = true;
+            std::string basePublic = "https://gamer-mods.ru";
+            if (!customHost.empty()) {
+                std::string ch = customHost;
+                if (ch.rfind("http://", 0) == 0) { useTls = false; ch = ch.substr(7); port = 80; }
+                else if (ch.rfind("https://", 0) == 0) { useTls = true; ch = ch.substr(8); port = 443; }
+                size_t sl = ch.find('/');
+                if (sl != std::string::npos) ch = ch.substr(0, sl);
+                size_t col = ch.find(':');
+                if (col != std::string::npos) {
+                    port = static_cast<INTERNET_PORT>(std::atoi(ch.substr(col + 1).c_str()));
+                    ch = ch.substr(0, col);
+                }
+                hostW = Utf8ToWide(ch);
+                basePublic = (useTls ? "https://" : "http://") + ch + ":" + std::to_string(port);
+            }
+
+            HINTERNET hSess = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) STRATUM/1.6.1",
+                                          WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+            if (!hSess) return hits;
+            WinHttpSetTimeouts(hSess, 5000, 6000, 6000, 8000);
+            HINTERNET hConn = WinHttpConnect(hSess, hostW.c_str(), port, 0);
+            if (!hConn) { WinHttpCloseHandle(hSess); return hits; }
+            HINTERNET hReq = WinHttpOpenRequest(hConn, L"POST", L"/load/", nullptr, WINHTTP_NO_REFERER,
+                                                WINHTTP_DEFAULT_ACCEPT_TYPES, useTls ? WINHTTP_FLAG_SECURE : 0);
+            if (!hReq) { WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess); return hits; }
+
+            std::string postBody = "query=" + urlEncForm(qStr) + "&a=2";
+            const wchar_t* hdrs = L"Content-Type: application/x-www-form-urlencoded\r\nAccept-Language: ru,en;q=0.8\r\n";
+            std::string html;
+            if (WinHttpSendRequest(hReq, hdrs, static_cast<DWORD>(-1),
+                                   const_cast<char*>(postBody.data()), static_cast<DWORD>(postBody.size()),
+                                   static_cast<DWORD>(postBody.size()), 0) &&
+                WinHttpReceiveResponse(hReq, nullptr)) {
+                DWORD code = 0, cSz = sizeof(code);
+                WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                    WINHTTP_HEADER_NAME_BY_INDEX, &code, &cSz, WINHTTP_NO_HEADER_INDEX);
+                if (code == 200) {
+                    DWORD avail = 0;
+                    while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                        std::string chunk(avail, '\0');
+                        DWORD rd = 0;
+                        if (!WinHttpReadData(hReq, chunk.data(), avail, &rd) || rd == 0) break;
+                        chunk.resize(rd);
+                        html += chunk;
+                        if (html.size() > 512 * 1024) break;
+                    }
+                }
+            }
+            WinHttpCloseHandle(hReq);
+            WinHttpCloseHandle(hConn);
+            WinHttpCloseHandle(hSess);
+
+            if (html.empty()) return hits;
+
+            // Linear scan for <a ... href="(/load/.../123-1-0-4567)" ...>Title</a>
+            std::unordered_set<std::string> seenUrls;
+            size_t pos = 0;
+            while ((pos = html.find("<a ", pos)) != std::string::npos) {
+                size_t tagEnd = html.find('>', pos);
+                if (tagEnd == std::string::npos) break;
+                size_t closeA = html.find("</a>", tagEnd);
+                if (closeA == std::string::npos) break;
+
+                std::string tag = html.substr(pos, tagEnd - pos);
+                size_t hp = tag.find("href=\"");
+                if (hp != std::string::npos) {
+                    hp += 6;
+                    size_t he = tag.find('"', hp);
+                    if (he != std::string::npos) {
+                        std::string href = tag.substr(hp, he - hp);
+                        std::string rel = href;
+                        if (rel.rfind("https://gamer-mods.ru", 0) == 0) rel = rel.substr(21);
+                        else if (rel.rfind("http://gamer-mods.ru", 0) == 0) rel = rel.substr(20);
+                        // Must be an actual mod entry page under /load/.../<cat>-1-0-<id>
+                        if (rel.rfind("/load/", 0) == 0 && rel.find("-1-0-") != std::string::npos) {
+                            bool catOk = (catPref == "/load/" || rel.rfind(catPref, 0) == 0);
+                            if (catOk) {
+                                std::string inner = html.substr(tagEnd + 1, closeA - (tagEnd + 1));
+                                if (inner.find('<') == std::string::npos) {
+                                    std::string title = decodeHtmlEnt(inner);
+                                    if (title.size() >= 4 && title.size() <= 180) {
+                                        std::string fullUrl = basePublic + rel;
+                                        if (seenUrls.insert(fullUrl).second) {
+                                            hits.push_back(GmHit{ title, fullUrl });
+                                            if (hits.size() >= 15) break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                pos = closeA + 4;
+            }
+            return hits;
+        };
+
+        std::string catPref = gmCatForEngine(pi.engineId);
+        JsonValue::Array matchesArr;
+        uint32_t scannedMods = 0;
+
+        if (!manualQ.empty()) {
+            scannedMods = 1;
+            auto hits = postGamerModsSearch(manualQ, catPref);
+            if (hits.empty() && catPref != "/load/") {
+                hits = postGamerModsSearch(manualQ, "/load/");
+            }
+            for (const auto& h : hits) {
+                JsonValue::Object m;
+                m["modName"] = manualQ;
+                m["gmTitle"] = h.title;
+                m["gmUrl"]   = h.url;
+                m["score"]   = static_cast<uint64_t>(100);
+                matchesArr.push_back(std::move(m));
+            }
+        } else {
+            // Auto-scan active profile mods against gamer-mods.ru (with 24h local cache!)
+            std::wstring cacheFile = workspaceRoot_ + L"\\cache\\gamermods_search_cache.json";
+            JsonValue::Object cacheObj;
+            {
+                std::string craw, cerr;
+                JsonValue cj;
+                if (ReadUtf8File(cacheFile, craw) && ParseJson(craw, cj, cerr) && cj.isObject()) {
+                    cacheObj = cj.asObject();
+                }
+            }
+            bool cacheDirty = false;
+            uint64_t nowSec = static_cast<uint64_t>(std::time(nullptr));
+
+            std::vector<std::pair<std::string, std::string>> toScan; // (displayModName, cleanedQuery)
+            std::unordered_set<std::string> seenQ;
+            auto scanPtr = GetOrScanProfile(pi, false, true);
+            for (const auto& ml : scanPtr->mods) {
+                if (!ml.enabled) continue;
+                std::string pLow = toLowAscii(WideToUtf8(ml.fullPath));
+                if (pLow.find("mods_translations") != std::string::npos || pLow.find("mods_patches") != std::string::npos) continue;
+                std::string nLow = toLowAscii(ml.name);
+                if (nLow.find("translation") != std::string::npos || nLow.find("rus") != std::string::npos ||
+                    nLow.find("f4se") != std::string::npos || nLow.find("skse") != std::string::npos ||
+                    nLow.find("address library") != std::string::npos || nLow.find("bodyslide") != std::string::npos) continue;
+                std::string cq = cleanModQuery(ml.name);
+                if (cq.size() < 4) continue;
+                std::string cqLow = toLowAscii(cq);
+                if (!seenQ.insert(cqLow).second) continue;
+                toScan.push_back({ ml.name, cq });
+                if (toScan.size() >= maxMods) break;
+            }
+
+            std::unordered_set<std::string> emittedUrls;
+            for (const auto& kv : toScan) {
+                ++scannedMods;
+                const std::string& origName = kv.first;
+                const std::string& cq       = kv.second;
+                std::string cacheKey = pi.engineId + "|" + toLowAscii(cq);
+                std::vector<GmHit> hits;
+                bool fromCache = false;
+                if (customHost.empty()) {
+                    auto cit = cacheObj.find(cacheKey);
+                    if (cit != cacheObj.end() && cit->second.isObject()) {
+                        uint64_t ts = cit->second.get("ts") ? cit->second.get("ts")->asUint64(0) : 0;
+                        if (ts > 0 && nowSec < ts + 86400) {
+                            fromCache = true;
+                            if (const auto* arr = cit->second.get("hits"); arr && arr->isArray()) {
+                                for (const auto& hv : arr->asArray()) {
+                                    if (!hv.isObject()) continue;
+                                    hits.push_back(GmHit{
+                                        hv.get("t") ? hv.get("t")->asString() : "",
+                                        hv.get("u") ? hv.get("u")->asString() : ""
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!fromCache) {
+                    hits = postGamerModsSearch(cq, catPref);
+                    if (customHost.empty()) {
+                        JsonValue::Object ce;
+                        ce["ts"] = nowSec;
+                        JsonValue::Array ha;
+                        for (const auto& h : hits) {
+                            JsonValue::Object ho;
+                            ho["t"] = h.title;
+                            ho["u"] = h.url;
+                            ha.push_back(std::move(ho));
+                        }
+                        ce["hits"] = std::move(ha);
+                        cacheObj[cacheKey] = std::move(ce);
+                        cacheDirty = true;
+                    }
+                    if (customHost.empty()) Sleep(60); // polite rate pacing
+                }
+
+                // Pick best matching hit by token overlap
+                auto qToks = tokenizeLow(cq);
+                int bestScore = 0;
+                GmHit bestHit;
+                for (const auto& h : hits) {
+                    if (h.url.empty()) continue;
+                    std::string tLow = toLowAscii(h.title);
+                    if (tLow.find(toLowAscii(cq)) != std::string::npos) {
+                        bestScore = 98;
+                        bestHit = h;
+                        break;
+                    }
+                    if (!qToks.empty()) {
+                        int matched = 0;
+                        for (const auto& tk : qToks) {
+                            if (tLow.find(tk) != std::string::npos) ++matched;
+                        }
+                        int sc = (matched * 100) / static_cast<int>(qToks.size());
+                        if (sc > bestScore) {
+                            bestScore = sc;
+                            bestHit = h;
+                        }
+                    }
+                }
+                if (bestScore >= 60 && !bestHit.url.empty() && emittedUrls.insert(bestHit.url).second) {
+                    JsonValue::Object m;
+                    m["modName"] = origName;
+                    m["gmTitle"] = bestHit.title;
+                    m["gmUrl"]   = bestHit.url;
+                    m["score"]   = static_cast<uint64_t>(bestScore);
+                    matchesArr.push_back(std::move(m));
+                }
+            }
+            if (cacheDirty) {
+                EnsureDirectoriesW(workspaceRoot_ + L"\\cache");
+                WriteUtf8File(cacheFile, SerializeJson(cacheObj, 0));
+            }
+        }
+
+        // Count pending archives in translations_dl
+        uint64_t pendingArcs = 0;
+        {
+            WIN32_FIND_DATAW fd{};
+            HANDLE hF = FindFirstFileW(ToLongPathW(pi.profileDir + L"\\translations_dl\\*").c_str(), &fd);
+            if (hF != INVALID_HANDLE_VALUE) {
+                do {
+                    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                    std::string low = toLowAscii(WideToUtf8(fd.cFileName));
+                    if (low.ends_with(".zip") || low.ends_with(".7z") || low.ends_with(".rar")) ++pendingArcs;
+                } while (FindNextFileW(hF, &fd));
+                FindClose(hF);
+            }
+        }
+
+        JsonValue::Object resp;
+        resp["ok"]              = true;
+        resp["mode"]            = manualQ.empty() ? std::string("auto") : std::string("manual");
+        resp["engineId"]        = pi.engineId;
+        resp["category"]        = catPref;
+        resp["scannedMods"]     = static_cast<uint64_t>(scannedMods);
+        resp["pendingArchives"] = pendingArcs;
+        resp["matches"]         = std::move(matchesArr);
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/translations/gamermods/apply" && method == "POST") {
+        JsonValue jb; std::string err;
+        ParseJson(body, jb, err);
+        std::string pid  = (jb.isObject() && jb.get("profileId")) ? TrimA(jb.get("profileId")->asString()) : "";
+        std::string lang = (jb.isObject() && jb.get("language"))  ? TrimA(jb.get("language")->asString())  : "ru";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
+            closesocket(s);
+            return;
+        }
+        std::wstring dlDir = pi.profileDir + L"\\translations_dl";
+        std::wstring transBaseDir = pi.profileDir + L"\\mods_translations\\" + Utf8ToWide(lang);
+        EnsureDirectoriesW(dlDir);
+        EnsureDirectoriesW(transBaseDir);
+
+        bool unwrapBethesda = (pi.engineId == "fallout4" || pi.engineId == "skyrimse" ||
+                               pi.engineId == "starfield" || pi.engineId == "falloutnv" ||
+                               pi.engineId == "fallout3" || pi.engineId == "oblivion" ||
+                               pi.engineId == "oblivionremastered");
+
+        std::vector<std::wstring> newlyMounted;
+        JsonValue::Array errsArr;
+        uint32_t extracted = 0;
+
+        WIN32_FIND_DATAW fd{};
+        HANDLE hF = FindFirstFileW(ToLongPathW(dlDir + L"\\*").c_str(), &fd);
+        if (hF != INVALID_HANDLE_VALUE) {
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                std::wstring fnW = fd.cFileName;
+                std::string fnU8 = WideToUtf8(fnW);
+                std::string low = fnU8;
+                for (char& c : low) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (!low.ends_with(".zip") && !low.ends_with(".7z") && !low.ends_with(".rar")) continue;
+
+                std::string stem = fnU8;
+                size_t dot = stem.find_last_of('.');
+                if (dot != std::string::npos) stem = stem.substr(0, dot);
+                std::wstring destDir = transBaseDir + L"\\gm_" + SanitizeFolderNameW(stem);
+                std::wstring arcPath = dlDir + L"\\" + fnW;
+
+                std::string extErr;
+                if (stratum::nexus::ExtractModArchive(arcPath, destDir, unwrapBethesda, extErr)) {
+                    newlyMounted.push_back(destDir);
+                    ++extracted;
+                    std::wstring appliedDir = dlDir + L"\\_applied";
+                    EnsureDirectoriesW(appliedDir);
+                    MoveFileExW(ToLongPathW(arcPath).c_str(), ToLongPathW(appliedDir + L"\\" + fnW).c_str(), MOVEFILE_REPLACE_EXISTING);
+                } else {
+                    errsArr.push_back(fnU8 + ": " + extErr);
+                }
+            } while (FindNextFileW(hF, &fd));
+            FindClose(hF);
+        }
+
+        uint32_t mounted = 0;
+        std::vector<std::string> warns;
+        uint64_t fwdStrings = 0;
+        if (!newlyMounted.empty()) {
+            stratum::nexus::MountTranslationLayersSafe(
+                pi.profileDir, pi.profilePath, pi.dataDir, newlyMounted, unwrapBethesda, mounted, warns);
+            if (unwrapBethesda && mounted > 0) {
+                auto fr = stratum::nexus::RunAutoStringForwarder(
+                    pi.profileDir, pi.profilePath, pi.dataDir, pi.engineId, lang, workspaceRoot_ + L"\\cache");
+                if (fr.ok) fwdStrings = fr.stringsForwarded;
+                stratum::nexus::SyncProfileLightFlagsOverlay(
+                    pi.profileDir, pi.profilePath, pi.dataDir, pi.profileDir + L"\\manifest", pi.engineId);
+            }
+            InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
+        }
+
+        JsonValue::Array wArr;
+        for (const auto& w : warns) wArr.push_back(w);
+        JsonValue::Object resp;
+        resp["ok"]               = true;
+        resp["extracted"]        = static_cast<uint64_t>(extracted);
+        resp["mounted"]          = static_cast<uint64_t>(mounted);
+        resp["forwardedStrings"] = fwdStrings;
+        resp["warnings"]         = std::move(wArr);
+        resp["errors"]           = std::move(errsArr);
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
         closesocket(s);
         return;
     }
@@ -11924,6 +12441,10 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         else if (target == "profile")    dirToOpen = pi.profileDir;
         else if (target == "downloads")  dirToOpen = pi.profileDir + L"\\downloads";
         else if (target == "manual_mods")dirToOpen = pi.profileDir + L"\\manual_mods";
+        else if (target == "translations_dl") {
+            dirToOpen = pi.profileDir + L"\\translations_dl";
+            EnsureDirectoriesW(dirToOpen);
+        }
         else if (target == "snapshots")  dirToOpen = pi.profileDir + L"\\snapshots";
         else if (target == "saves") {
             dirToOpen = stratum::nexus::EnsureAndNormalizeProfileSavesDir(pi.profileDir, pi.engineId);
