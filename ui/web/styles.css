@@ -3453,3 +3453,898 @@ body.mode-architect .side-mode-hint { display: none; }
 .slist-ok-card { display: flex; flex-direction: column; gap: 4px; color: #e2e8f0; }
 .slist-ok-card.warn { color: #fde68a; }
 .slist-ok-card code { color: #7dd3fc; font-family: var(--font-mono, monospace); font-size: 11px; }
+
+/* ============================================================================
+   STRATUM v1.6.0-beta — TACTILE PROCEDURAL-TEXTURE UI, PER-GAME THEMES,
+   COLLAPSIBLE 3D VFS DRAWER, LIVE HERO CANVAS, PACK DECK & WRAPPING RIBBON
+   ============================================================================ */
+:root {
+  --accent-1: #00e5ff;
+  --accent-2: #2563eb;
+  --accent-glow: rgba(0, 229, 255, 0.34);
+  --accent-warm: #f59e0b;
+  --shell-neon: linear-gradient(125deg, #00f5ff 0%, #34d399 22%, #38bdf8 46%, #818cf8 74%, #d946ef 100%);
+  --edge-neon: linear-gradient(180deg, #00f5ff 0%, #34d399 28%, #818cf8 62%, #d946ef 100%);
+  --launch-grad: linear-gradient(180deg, rgba(18, 72, 98, 0.96) 0%, rgba(9, 34, 52, 0.98) 100%);
+  --launch-grad-hover: linear-gradient(180deg, rgba(28, 96, 128, 0.98) 0%, rgba(14, 48, 74, 0.98) 100%);
+  --ambient-top: rgba(0, 229, 255, 0.19);
+  --ambient-bot: rgba(168, 85, 247, 0.16);
+}
+
+/* Per-Game Dynamic Accent Themes (Transforms Shell Borders, Glow, Launch Core, Tabs & Hero!) */
+body.theme-skyrim {
+  --accent-1: #38f2c2;
+  --accent-2: #8b5cf6;
+  --accent-glow: rgba(56, 242, 194, 0.36);
+  --accent-warm: #a78bfa;
+  --cyan: #38f2c2;
+  --cyan-bright: #86ffd9;
+  --glass-border: rgba(56, 242, 194, 0.30);
+  --shell-neon: linear-gradient(125deg, #38f2c2 0%, #10b981 26%, #38bdf8 52%, #8b5cf6 78%, #c084fc 100%);
+  --edge-neon: linear-gradient(180deg, #38f2c2 0%, #10b981 30%, #8b5cf6 72%, #c084fc 100%);
+  --launch-grad: linear-gradient(180deg, rgba(16, 96, 80, 0.96) 0%, rgba(32, 22, 74, 0.98) 100%);
+  --launch-grad-hover: linear-gradient(180deg, rgba(22, 124, 102, 0.98) 0%, rgba(52, 32, 108, 0.98) 100%);
+  --ambient-top: rgba(56, 242, 194, 0.24);
+  --ambient-bot: rgba(139, 92, 246, 0.24);
+}
+body.theme-cyberpunk {
+  --accent-1: #fcee0a;
+  --accent-2: #ff2a85;
+  --accent-glow: rgba(252, 238, 10, 0.36);
+  --accent-warm: #ff2a85;
+  --cyan: #fcee0a;
+  --cyan-bright: #fef08a;
+  --glass-border: rgba(252, 238, 10, 0.30);
+  --shell-neon: linear-gradient(125deg, #fcee0a 0%, #fb7185 36%, #ff2a85 70%, #00f0ff 100%);
+  --edge-neon: linear-gradient(180deg, #fcee0a 0%, #ff2a85 55%, #00f0ff 100%);
+  --launch-grad: linear-gradient(180deg, rgba(136, 24, 76, 0.96) 0%, rgba(46, 12, 42, 0.98) 100%);
+  --launch-grad-hover: linear-gradient(180deg, rgba(176, 32, 98, 0.98) 0%, rgba(68, 16, 58, 0.98) 100%);
+  --ambient-top: rgba(252, 238, 10, 0.22);
+  --ambient-bot: rgba(255, 42, 133, 0.24);
+}
+body.theme-stalker {
+  --accent-1: #fb923c;
+  --accent-2: #84cc16;
+  --accent-glow: rgba(251, 146, 60, 0.38);
+  --accent-warm: #84cc16;
+  --cyan: #fb923c;
+  --cyan-bright: #fed7aa;
+  --glass-border: rgba(251, 146, 60, 0.32);
+  --shell-neon: linear-gradient(125deg, #fb923c 0%, #f59e0b 32%, #84cc16 68%, #22c55e 100%);
+  --edge-neon: linear-gradient(180deg, #fb923c 0%, #f59e0b 45%, #84cc16 100%);
+  --launch-grad: linear-gradient(180deg, rgba(124, 58, 16, 0.96) 0%, rgba(36, 52, 14, 0.98) 100%);
+  --launch-grad-hover: linear-gradient(180deg, rgba(154, 72, 20, 0.98) 0%, rgba(50, 74, 18, 0.98) 100%);
+  --ambient-top: rgba(251, 146, 60, 0.25);
+  --ambient-bot: rgba(132, 204, 22, 0.20);
+}
+body.theme-bg3 {
+  --accent-1: #e8b959;
+  --accent-2: #dc2626;
+  --accent-glow: rgba(232, 185, 89, 0.36);
+  --accent-warm: #f59e0b;
+  --cyan: #e8b959;
+  --cyan-bright: #fde68a;
+  --glass-border: rgba(232, 185, 89, 0.32);
+  --shell-neon: linear-gradient(125deg, #fde68a 0%, #e8b959 34%, #dc2626 70%, #991b1b 100%);
+  --edge-neon: linear-gradient(180deg, #fde68a 0%, #e8b959 42%, #dc2626 100%);
+  --launch-grad: linear-gradient(180deg, rgba(118, 32, 28, 0.96) 0%, rgba(48, 14, 18, 0.98) 100%);
+  --launch-grad-hover: linear-gradient(180deg, rgba(150, 40, 34, 0.98) 0%, rgba(68, 20, 24, 0.98) 100%);
+  --ambient-top: rgba(232, 185, 89, 0.24);
+  --ambient-bot: rgba(220, 38, 38, 0.22);
+}
+body.theme-bannerlord {
+  --accent-1: #fbbf24;
+  --accent-2: #ea580c;
+  --accent-glow: rgba(251, 191, 36, 0.38);
+  --accent-warm: #f59e0b;
+  --cyan: #f59e0b;
+  --cyan-bright: #fde68a;
+  --glass-border: rgba(251, 191, 36, 0.32);
+  --shell-neon: linear-gradient(125deg, #fef08a 0%, #f59e0b 28%, #ea580c 58%, #b91c1c 82%, #fbbf24 100%);
+  --edge-neon: linear-gradient(180deg, #fef08a 0%, #f59e0b 40%, #ea580c 75%, #b91c1c 100%);
+  --launch-grad: linear-gradient(180deg, rgba(132, 68, 14, 0.96) 0%, rgba(56, 24, 10, 0.98) 100%);
+  --launch-grad-hover: linear-gradient(180deg, rgba(168, 86, 18, 0.98) 0%, rgba(78, 34, 12, 0.98) 100%);
+  --ambient-top: rgba(245, 158, 11, 0.26);
+  --ambient-bot: rgba(234, 88, 12, 0.22);
+}
+
+/* Switchable Procedural Chassis Texture Layer — Visible Through Smoked Translucent Glass! */
+.monolith-shell {
+  background: #070a10;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 color-mix(in srgb, var(--accent-1) 30%, transparent),
+    inset 0 0 26px var(--accent-glow);
+}
+.monolith-shell::before {
+  background: var(--shell-neon);
+}
+.edge-glow {
+  background: var(--edge-neon);
+  box-shadow: 0 0 14px var(--accent-glow);
+}
+.chassis-texture-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 1;
+}
+.chassis-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.mat-layer {
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+body.mat-carbon .mat-carbon-layer,
+body:not(.mat-titanium):not(.mat-slate) .mat-carbon-layer { opacity: 1; }
+body.mat-titanium .mat-titanium-layer { opacity: 1; }
+body.mat-slate .mat-slate-layer { opacity: 1; }
+
+/* Distinct Tactile Material Tints so Carbon / Titanium / Slate feel genuinely different! */
+body.mat-titanium .monolith-shell { background: #141c2a; }
+body.mat-titanium .strata-glass {
+  background:
+    linear-gradient(135deg, rgba(220, 238, 255, 0.085) 0%, rgba(160, 195, 235, 0.025) 45%, transparent 70%),
+    rgba(18, 26, 39, 0.56);
+}
+body.mat-titanium .topbar {
+  background: linear-gradient(180deg, rgba(44, 58, 82, 0.64), rgba(20, 28, 42, 0.66));
+}
+body.mat-titanium .side-nav {
+  background: linear-gradient(180deg, rgba(32, 44, 64, 0.62), rgba(16, 24, 36, 0.68));
+}
+body.mat-slate .monolith-shell { background: #080d16; }
+body.mat-slate .strata-glass {
+  background:
+    linear-gradient(140deg, rgba(103, 232, 249, 0.055) 0%, rgba(168, 85, 247, 0.03) 50%, transparent 75%),
+    rgba(9, 14, 24, 0.54);
+}
+
+/* Let the procedural chassis texture breathe cleanly through smoked glass panels */
+.topbar {
+  background: linear-gradient(180deg, rgba(24, 32, 48, 0.62), rgba(11, 16, 25, 0.68));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent-1) 34%, transparent);
+}
+.side-nav {
+  background: linear-gradient(180deg, rgba(18, 25, 37, 0.62), rgba(10, 14, 22, 0.70));
+  border-color: color-mix(in srgb, var(--accent-1) 22%, rgba(148, 163, 184, 0.16));
+}
+.strata-glass {
+  background:
+    linear-gradient(132deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.012) 38%, transparent 58%),
+    rgba(10, 15, 24, 0.56);
+  border-color: var(--glass-border);
+}
+.panel-head {
+  background: rgba(12, 19, 31, 0.52);
+  border-bottom-color: color-mix(in srgb, var(--accent-1) 24%, transparent);
+}
+.table-header { background: rgba(7, 11, 18, 0.44); }
+.launch-dock {
+  background: linear-gradient(180deg, rgba(17, 25, 38, 0.66), rgba(8, 12, 20, 0.76));
+  border-color: color-mix(in srgb, var(--accent-1) 34%, transparent);
+}
+.launch-core {
+  border-color: var(--accent-1);
+  background: var(--launch-grad);
+  box-shadow: 0 0 26px var(--accent-glow), inset 0 0 18px color-mix(in srgb, var(--accent-1) 32%, transparent);
+}
+.launch-core:hover {
+  background: var(--launch-grad-hover);
+  box-shadow: 0 0 36px var(--accent-glow), inset 0 0 24px color-mix(in srgb, var(--accent-1) 48%, transparent);
+}
+.launch-label { text-shadow: 0 0 14px var(--accent-glow); }
+.launch-sub { color: var(--cyan-bright); }
+.mode-btn.active {
+  background: linear-gradient(135deg, var(--accent-1), var(--accent-2));
+  color: #040914;
+  box-shadow: 0 0 14px var(--accent-glow);
+}
+.filter-pill.active, .filter-pill:hover {
+  border-color: var(--accent-1);
+  color: var(--cyan-bright);
+  background: color-mix(in srgb, var(--accent-1) 18%, transparent);
+}
+.rail-icon.active {
+  border-color: var(--accent-1);
+  color: var(--cyan-bright);
+  background: radial-gradient(circle at center, color-mix(in srgb, var(--accent-1) 26%, transparent), rgba(14, 22, 36, 0.9));
+  box-shadow: 0 0 16px var(--accent-glow);
+}
+.rail-icon::before {
+  background: linear-gradient(180deg, var(--accent-1), var(--accent-2));
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+.profile-tag {
+  background: color-mix(in srgb, var(--accent-1) 20%, transparent);
+  color: var(--cyan-bright);
+}
+.widget-vfs::before { background: var(--shell-neon); }
+.widget-vfs { box-shadow: inset 0 1px 0 rgba(255,255,255,0.08), inset 0 0 28px rgba(0,0,0,0.52), 0 10px 28px rgba(0,0,0,0.48), 0 0 28px var(--accent-glow); }
+
+.ambient-light {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 62% 40% at 46% 0%, var(--ambient-top), transparent 68%),
+    radial-gradient(ellipse 46% 42% at 92% 88%, var(--ambient-bot), transparent 68%);
+  transition: background 0.45s ease;
+}
+
+/* Cursor-Reactive Anodized Specular Sheen */
+.sheen-surface {
+  position: relative;
+  overflow: hidden;
+}
+.sheen-surface::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 5;
+  opacity: 0;
+  background: radial-gradient(
+    280px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 255, 255, 0.13),
+    var(--accent-glow) 34%,
+    transparent 70%
+  );
+  transition: opacity 0.25s ease;
+}
+.sheen-surface:hover::after { opacity: 1; }
+
+/* Subtle Dynamic Theme Glow Hooks on Existing Shell Chrome */
+.nav-item.active {
+  border-color: color-mix(in srgb, var(--accent-1) 55%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent-1), 0 4px 16px rgba(0, 0, 0, 0.32);
+}
+.profile-tab.active {
+  border-color: var(--accent-1);
+  box-shadow: 0 0 14px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* Topbar Refinement + Material Switcher + 3D VFS Drawer Toggle */
+.topbar-right { gap: 8px; }
+.mat-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(7, 11, 18, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  flex-shrink: 0;
+}
+.mat-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 4px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  white-space: nowrap;
+}
+.mat-btn:hover { color: #f8fafc; }
+.mat-btn.active {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: color-mix(in srgb, var(--accent-1) 48%, rgba(255,255,255,0.16));
+  color: var(--accent-1);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+
+.drawer-toggle-btn {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: linear-gradient(180deg, rgba(22, 32, 48, 0.88), rgba(10, 15, 24, 0.92));
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.drawer-toggle-btn:hover {
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.34);
+}
+.drawer-toggle-btn.active-toggle {
+  color: var(--accent-1);
+  border-color: color-mix(in srgb, var(--accent-1) 55%, transparent);
+  background: color-mix(in srgb, var(--accent-1) 12%, rgba(10, 16, 28, 0.9));
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+
+@media (max-width: 1420px) {
+  .kernel-sub { display: none; }
+  .kernel-badge { padding: 4px 8px; gap: 7px; }
+}
+@media (max-width: 1220px) {
+  .mat-switcher { display: none; }
+}
+@media (max-width: 1120px) {
+  .workspace { grid-template-columns: 54px 156px minmax(0, 1fr) 0px; }
+  .right-col { opacity: 0; pointer-events: none; overflow: hidden; margin-left: -12px; }
+  .kernel-badge { display: none; }
+}
+
+/* Collapsible Right 3D VFS Column */
+.workspace {
+  transition: grid-template-columns 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.56s cubic-bezier(0.22, 1, 0.36, 1),
+              filter 0.48s ease, opacity 0.42s ease;
+}
+.right-col {
+  min-width: 0;
+  transition: opacity 0.24s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+body.right-collapsed .workspace {
+  grid-template-columns: 58px 176px 1fr 0px;
+}
+body.right-collapsed .right-col {
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+  transform: translateX(28px);
+  margin-left: -12px;
+}
+.widget-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.vfs-collapse-btn {
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-dim);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.vfs-collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: var(--accent-1);
+  color: #fff;
+}
+
+/* Etched Procedural SVG Texture inside each 3D Isometric VFS Plate */
+.vfs-plate svg.plate-tex {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0.42;
+}
+
+/* ============================================================================
+   NON-CLIPPING WRAPPING TOOLS RIBBON IN "МОИ МОДЫ" (#view-architect)
+   ============================================================================ */
+.arch-tools-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  flex-shrink: 0;
+  background: linear-gradient(180deg, rgba(11, 17, 27, 0.86), rgba(8, 13, 21, 0.78));
+  border-bottom: 1px solid rgba(103, 232, 249, 0.14);
+}
+.ribbon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-top-color: rgba(255, 255, 255, 0.18);
+  background: linear-gradient(180deg, rgba(24, 34, 52, 0.86), rgba(12, 18, 30, 0.92));
+  color: #e2e8f0;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.15s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+.ribbon-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent-1);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4), 0 0 12px var(--accent-glow);
+}
+.ribbon-btn.ribbon-gold {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(180, 83, 9, 0.34));
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fef3c7;
+}
+.ribbon-btn.ribbon-gold:hover { box-shadow: 0 0 16px rgba(245, 158, 11, 0.45); }
+.ribbon-btn.ribbon-violet {
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.24), rgba(107, 33, 168, 0.34));
+  border-color: rgba(192, 132, 252, 0.48);
+  color: #f3e8ff;
+}
+.ribbon-btn.ribbon-cyan {
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.20), rgba(14, 116, 144, 0.32));
+  border-color: rgba(103, 232, 249, 0.46);
+  color: #ecfeff;
+}
+.ribbon-btn.ribbon-emerald {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(6, 95, 70, 0.34));
+  border-color: rgba(52, 211, 153, 0.48);
+  color: #d1fae5;
+}
+.ribbon-end { margin-left: auto; }
+
+/* ============================================================================
+   TACTILE PROCEDURAL HERO BANNER + PACK DECK ON HOME (#view-player)
+   ============================================================================ */
+.tactile-hero-card {
+  position: relative;
+  flex-shrink: 0;
+  border-radius: 18px;
+  overflow: hidden;
+  min-height: 224px;
+  padding: 18px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 13px;
+  background: #090e19;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top-color: rgba(255, 255, 255, 0.26);
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -24px 48px rgba(0, 0, 0, 0.48);
+}
+#heroCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 0;
+  pointer-events: none;
+}
+.hero-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 35%;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s ease, transform 0.6s ease;
+  filter: saturate(1.1) contrast(1.05);
+  -webkit-mask-image: linear-gradient(100deg, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.72) 44%, rgba(0,0,0,1) 100%);
+  mask-image: linear-gradient(100deg, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.72) 44%, rgba(0,0,0,1) 100%);
+}
+.hero-cover-img.loaded { opacity: 0.86; }
+.tactile-hero-card:hover .hero-cover-img.loaded { transform: scale(1.02); }
+.hero-texture-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.016) 0px,
+      rgba(255, 255, 255, 0.016) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(102deg, rgba(6, 10, 18, 0.90) 0%, rgba(6, 10, 18, 0.58) 52%, rgba(6, 10, 18, 0.18) 100%),
+    linear-gradient(0deg, rgba(6, 10, 18, 0.68) 0%, transparent 48%);
+}
+.rivet {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, rgba(255,255,255,0.48), rgba(18,24,36,0.92) 72%);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.85), inset 0 0 1px rgba(255,255,255,0.32);
+  z-index: 4;
+  pointer-events: none;
+}
+.rivet.tl { top: 10px; left: 10px; }
+.rivet.tr { top: 10px; right: 10px; }
+.rivet.bl { bottom: 10px; left: 10px; }
+.rivet.br { bottom: 10px; right: 10px; }
+
+.hero-top-row {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.hero-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 11px;
+  border-radius: 99px;
+  background: rgba(6, 15, 20, 0.76);
+  border: 1px solid color-mix(in srgb, var(--accent-1) 45%, rgba(16, 185, 129, 0.35));
+  color: var(--accent-1);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+.hero-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--emerald);
+  box-shadow: 0 0 9px var(--emerald);
+}
+.hero-cover-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: rgba(7, 12, 22, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.hero-cover-chip:hover {
+  border-color: var(--accent-1);
+  color: #fff;
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+.hero-cover-clear { padding: 4px 7px; }
+
+.hero-main-body {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hero-main-body h1 {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: #f8fafc;
+  text-shadow: 0 4px 22px rgba(0, 0, 0, 0.8);
+}
+.hero-main-body .player-desc {
+  color: #cbd5e1;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+}
+
+.hero-quick-dock {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.hero-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-top-color: rgba(255, 255, 255, 0.28);
+  background: linear-gradient(180deg, rgba(26, 36, 56, 0.86), rgba(12, 18, 30, 0.92));
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.hero-dock-btn:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-1);
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.5), 0 0 14px var(--accent-glow);
+}
+.hero-dock-gold {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.34), rgba(180, 83, 9, 0.44));
+  border-color: rgba(251, 191, 36, 0.62);
+  color: #fef3c7;
+}
+.hero-dock-violet {
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.32), rgba(107, 33, 168, 0.42));
+  border-color: rgba(192, 132, 252, 0.56);
+  color: #f3e8ff;
+}
+.hero-dock-cyan {
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.28), rgba(14, 116, 144, 0.40));
+  border-color: rgba(103, 232, 249, 0.56);
+  color: #ecfeff;
+}
+
+/* 1-Click Installed Modpacks Deck */
+.packs-deck-section {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.deck-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.deck-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #f1f5f9;
+}
+.deck-hint {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.collections-deck {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 10px;
+}
+.col-tile {
+  position: relative;
+  border-radius: 13px;
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-top-color: rgba(255, 255, 255, 0.20);
+  background: rgba(13, 19, 31, 0.88);
+  min-height: 122px;
+  text-align: left;
+  color: var(--text-main);
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.col-tile:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.30);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.52);
+}
+.col-tile.active {
+  border-color: var(--accent-1);
+  box-shadow: 0 0 0 1px var(--accent-1), 0 10px 26px var(--accent-glow);
+}
+.col-thumb {
+  position: relative;
+  height: 58px;
+  width: 100%;
+  overflow: hidden;
+  background: #0a101d;
+}
+.col-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.32s ease;
+}
+.col-tile:hover .col-thumb img { transform: scale(1.06); }
+.col-thumb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(6,10,18,0.08) 0%, rgba(13,19,31,0.92) 100%);
+}
+.col-origin {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 2;
+  font-family: Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(6, 10, 18, 0.80);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+}
+.col-active-pill {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 2;
+  font-family: Consolas, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--accent-1);
+  color: #040812;
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+.col-info {
+  padding: 8px 11px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  justify-content: space-between;
+}
+.col-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.col-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+.col-tile-add {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(10, 15, 25, 0.56);
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 12px;
+  gap: 5px;
+}
+.col-tile-add:hover {
+  border-color: var(--accent-1);
+  background: color-mix(in srgb, var(--accent-1) 10%, rgba(10, 15, 25, 0.78));
+}
+.col-add-plus {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  color: var(--accent-1);
+}
+
+/* Tactile Etched SVG Backdrop inside Home KPI Cards */
+.kpi-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+.kpi-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent-1) 50%, rgba(255,255,255,0.2));
+}
+.kpi-tex-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.22;
+  pointer-events: none;
+  z-index: 0;
+}
+.kpi-card > *:not(.kpi-tex-bg) { position: relative; z-index: 2; }
+
+/* ============================================================================
+   FRIENDLY 3-STEP EMPTY MODPACK ONBOARDING GUIDE INSIDE #modList
+   ============================================================================ */
+.empty-pack-guide {
+  margin: 18px auto;
+  max-width: 760px;
+  padding: 22px 24px;
+  border-radius: 16px;
+  background: linear-gradient(155deg, rgba(16, 24, 38, 0.90), rgba(9, 14, 24, 0.94));
+  border: 1px solid color-mix(in srgb, var(--accent-1) 36%, rgba(255,255,255,0.12));
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.epg-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.epg-eyebrow {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--accent-1);
+  text-transform: uppercase;
+}
+.epg-title {
+  font-size: 19px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+.epg-sub {
+  font-size: 12.5px;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+.epg-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 960px) {
+  .epg-steps { grid-template-columns: 1fr; }
+}
+.epg-card {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(8, 13, 22, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+.epg-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-1);
+}
+.epg-step-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--accent-1);
+}
+.epg-card-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+.epg-card-desc {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  line-height: 1.42;
+  flex: 1;
+}
+.epg-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}

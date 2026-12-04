@@ -151,12 +151,36 @@ ParsedMetaIni ReadModMetaIni(const std::wstring& modDir) {
     return m;
 }
 
-bool ExtractZipWithBsdtar(const std::wstring& zipPath, const std::wstring& dstDir) {
-    EnsureDirectoriesW(dstDir);
-    wchar_t sysDir[MAX_PATH]{};
-    GetSystemDirectoryW(sysDir, MAX_PATH);
-    std::wstring tarExe = std::wstring(sysDir) + L"\\tar.exe";
-    std::wstring cmd = L"\"" + tarExe + L"\" -xf \"" + zipPath + L"\" -C \"" + dstDir + L"\"";
+std::wstring Find7ZipExeSL() {
+    std::vector<std::wstring> cands;
+    wchar_t exeBuf[MAX_PATH]{};
+    DWORD n = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        std::wstring exeDir(exeBuf, n);
+        size_t sl = exeDir.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) {
+            exeDir = exeDir.substr(0, sl);
+            cands.push_back(exeDir + L"\\7z.exe");
+            cands.push_back(exeDir + L"\\7za.exe");
+            cands.push_back(exeDir + L"\\tools\\7z.exe");
+            size_t sl2 = exeDir.find_last_of(L"\\/");
+            if (sl2 != std::wstring::npos) {
+                std::wstring parDir = exeDir.substr(0, sl2);
+                cands.push_back(parDir + L"\\tools\\7z.exe");
+                cands.push_back(parDir + L"\\tools\\7za.exe");
+            }
+        }
+    }
+    cands.push_back(L"C:\\Program Files\\7-Zip\\7z.exe");
+    cands.push_back(L"C:\\Program Files (x86)\\7-Zip\\7z.exe");
+    for (const auto& c : cands) {
+        DWORD a = GetFileAttributesW(c.c_str());
+        if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) return c;
+    }
+    return {};
+}
+
+bool RunHiddenExtractSL(const std::wstring& exePath, const std::wstring& cmd, const std::wstring& dstDir) {
     std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
     cmdBuf.push_back(L'\0');
     STARTUPINFOW si{};
@@ -164,16 +188,46 @@ bool ExtractZipWithBsdtar(const std::wstring& zipPath, const std::wstring& dstDi
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(tarExe.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
+    if (!CreateProcessW(exePath.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
                         CREATE_NO_WINDOW, nullptr, dstDir.c_str(), &si, &pi)) {
         return false;
     }
-    WaitForSingleObject(pi.hProcess, 60000);
+    WaitForSingleObject(pi.hProcess, 120000);
     DWORD ec = 1;
     GetExitCodeProcess(pi.hProcess, &ec);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return ec == 0;
+}
+
+bool ExtractArchiveAutoSL(const std::wstring& archivePath, const std::wstring& dstDir) {
+    EnsureDirectoriesW(dstDir);
+    std::string pathLow = ToLowA(WideToUtf8(archivePath));
+    bool is7zOrRar = pathLow.ends_with(".7z") || pathLow.ends_with(".rar");
+
+    wchar_t sysDir[MAX_PATH]{};
+    GetSystemDirectoryW(sysDir, MAX_PATH);
+    std::wstring tarExe = std::wstring(sysDir) + L"\\tar.exe";
+    std::wstring szExe  = Find7ZipExeSL();
+
+    auto try7z = [&]() -> bool {
+        if (szExe.empty()) return false;
+        std::wstring cmd = L"\"" + szExe + L"\" x -y \"-o" + dstDir + L"\" \"" + archivePath + L"\"";
+        return RunHiddenExtractSL(szExe, cmd, dstDir);
+    };
+    auto tryTar = [&]() -> bool {
+        DWORD a = GetFileAttributesW(tarExe.c_str());
+        if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_DIRECTORY)) return false;
+        std::wstring cmd = L"\"" + tarExe + L"\" -xf \"" + archivePath + L"\" -C \"" + dstDir + L"\"";
+        return RunHiddenExtractSL(tarExe, cmd, dstDir);
+    };
+
+    if (is7zOrRar) {
+        if (try7z()) return true;
+        return tryTar();
+    }
+    if (tryTar()) return true;
+    return try7z();
 }
 
 std::string SanitizeSlugA(const std::string& raw) {
@@ -499,7 +553,7 @@ StratumListInspectResult InspectStratumList(const std::wstring& listPath,
             std::string mName = m.get("name")        ? m.get("name")->asString()        : "";
             if (!aName.empty() && cacheIdx.count(ToLowA(aName))) {
                 ++res.matchedInCache;
-            } else if (!mName.empty() && (cacheIdx.count(ToLowA(mName) + ".zip") || cacheIdx.count(ToLowA(mName) + ".7z"))) {
+            } else if (!mName.empty() && (cacheIdx.count(ToLowA(mName) + ".zip") || cacheIdx.count(ToLowA(mName) + ".7z") || cacheIdx.count(ToLowA(mName) + ".rar"))) {
                 ++res.matchedInCache;
             } else {
                 ++res.missingDownloads;
@@ -593,6 +647,8 @@ StratumListInstallResult InstallOrUpgradeStratumList(const std::wstring& listPat
             std::wstring arcPath;
             if (!aName.empty() && cacheIdx.count(ToLowA(aName))) arcPath = cacheIdx[ToLowA(aName)];
             else if (cacheIdx.count(ToLowA(mName) + ".zip"))     arcPath = cacheIdx[ToLowA(mName) + ".zip"];
+            else if (cacheIdx.count(ToLowA(mName) + ".7z"))      arcPath = cacheIdx[ToLowA(mName) + ".7z"];
+            else if (cacheIdx.count(ToLowA(mName) + ".rar"))     arcPath = cacheIdx[ToLowA(mName) + ".rar"];
 
             if (!arcPath.empty()) {
                 // Verify archive SHA-256 if declared
@@ -604,7 +660,7 @@ StratumListInstallResult InstallOrUpgradeStratumList(const std::wstring& listPat
                         return res;
                     }
                 }
-                if (ExtractZipWithBsdtar(arcPath, modDst)) {
+                if (ExtractArchiveAutoSL(arcPath, modDst)) {
                     ++res.archivesExtracted;
                     ++res.modsInstalled;
                     baseLayers.push_back({ modDst, enabled });

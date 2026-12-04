@@ -210,33 +210,80 @@ HttpFetchRes WinHttpFetch(const std::string& url, const std::wstring& outFilePat
     return res;
 }
 
-bool ExtractArchiveWindows(const std::wstring& archivePath, const std::wstring& dstDir) {
-    EnsureDirectoriesW(dstDir);
-    // Windows 10 1803+ / Windows 11 native bsdtar (C:\Windows\System32\tar.exe) handles .zip cleanly & fast!
-    wchar_t sysDir[MAX_PATH]{};
-    GetSystemDirectoryW(sysDir, MAX_PATH);
-    std::wstring tarExe = std::wstring(sysDir) + L"\\tar.exe";
-    if (!FileExistsW(tarExe)) return false;
+std::wstring Find7ZipExeW(const std::wstring& workspaceRoot) {
+    std::vector<std::wstring> cands;
+    wchar_t exeBuf[MAX_PATH]{};
+    DWORD n = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        std::wstring exeDir(exeBuf, n);
+        size_t sl = exeDir.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) {
+            exeDir = exeDir.substr(0, sl);
+            cands.push_back(exeDir + L"\\7z.exe");
+            cands.push_back(exeDir + L"\\7za.exe");
+            cands.push_back(exeDir + L"\\tools\\7z.exe");
+            cands.push_back(exeDir + L"\\tools\\7za.exe");
+        }
+    }
+    if (!workspaceRoot.empty()) {
+        cands.push_back(workspaceRoot + L"\\tools\\7z.exe");
+        cands.push_back(workspaceRoot + L"\\tools\\7za.exe");
+    }
+    cands.push_back(L"C:\\Program Files\\7-Zip\\7z.exe");
+    cands.push_back(L"C:\\Program Files (x86)\\7-Zip\\7z.exe");
+    for (const auto& c : cands) {
+        if (FileExistsW(c)) return c;
+    }
+    return {};
+}
 
-    std::wstring cmd = L"\"" + tarExe + L"\" -xf \"" + archivePath + L"\" -C \"" + dstDir + L"\"";
-    std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+bool RunHiddenProcessW(const std::wstring& exePath, const std::wstring& cmdLine, const std::wstring& workDir, DWORD timeoutMs = 90000) {
+    std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
     cmdBuf.push_back(L'\0');
-
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(tarExe.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
-                        CREATE_NO_WINDOW, nullptr, dstDir.c_str(), &si, &pi)) {
+    if (!CreateProcessW(exePath.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, workDir.c_str(), &si, &pi)) {
         return false;
     }
-    WaitForSingleObject(pi.hProcess, 60000);
+    WaitForSingleObject(pi.hProcess, timeoutMs);
     DWORD ec = 1;
     GetExitCodeProcess(pi.hProcess, &ec);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return ec == 0;
+}
+
+bool ExtractArchiveWindows(const std::wstring& archivePath, const std::wstring& dstDir, const std::wstring& workspaceRoot = L"") {
+    EnsureDirectoriesW(dstDir);
+    std::string pathLow = ToLowA(WideToUtf8(archivePath));
+    bool is7zOrRar = pathLow.ends_with(".7z") || pathLow.ends_with(".rar");
+
+    wchar_t sysDir[MAX_PATH]{};
+    GetSystemDirectoryW(sysDir, MAX_PATH);
+    std::wstring tarExe = std::wstring(sysDir) + L"\\tar.exe";
+    std::wstring szExe  = Find7ZipExeW(workspaceRoot);
+
+    auto try7z = [&]() -> bool {
+        if (szExe.empty()) return false;
+        std::wstring cmd = L"\"" + szExe + L"\" x -y \"-o" + dstDir + L"\" \"" + archivePath + L"\"";
+        return RunHiddenProcessW(szExe, cmd, dstDir, 120000);
+    };
+    auto tryTar = [&]() -> bool {
+        if (!FileExistsW(tarExe)) return false;
+        std::wstring cmd = L"\"" + tarExe + L"\" -xf \"" + archivePath + L"\" -C \"" + dstDir + L"\"";
+        return RunHiddenProcessW(tarExe, cmd, dstDir, 90000);
+    };
+
+    if (is7zOrRar) {
+        if (try7z()) return true;
+        return tryTar(); // Windows 11 23H2+ bsdtar/libarchive natively extracts .7z & .rar too!
+    }
+    if (tryTar()) return true;
+    return try7z();
 }
 
 bool MatchesAssetFilter(const std::string& assetNameLow, const std::string& filterExpr) {
@@ -246,8 +293,10 @@ bool MatchesAssetFilter(const std::string& assetNameLow, const std::string& filt
         assetNameLow.find("darwin") != std::string::npos || assetNameLow.find("osx") != std::string::npos) {
         return false;
     }
-    // Prefer .zip (bsdtar natively extracts .zip without external 7z)
-    if (filterExpr.empty()) return assetNameLow.ends_with(".zip") || assetNameLow.ends_with(".exe");
+    if (filterExpr.empty()) {
+        return assetNameLow.ends_with(".zip") || assetNameLow.ends_with(".7z") ||
+               assetNameLow.ends_with(".rar") || assetNameLow.ends_with(".exe");
+    }
     std::istringstream iss(filterExpr);
     std::string tok;
     while (std::getline(iss, tok, '|')) {
@@ -388,7 +437,8 @@ ToolHubInstallResult InstallToolFromHub(const std::wstring& workspaceRoot,
         return res;
     }
 
-    // Prefer .zip matching assetMatch, then fallback to any matching .exe / .zip
+    // Prefer .zip matching assetMatch, then .7z / .rar / .exe (7z.exe + Win11 bsdtar supported!)
+    const bool has7z = !Find7ZipExeW(workspaceRoot).empty();
     std::string chosenName, chosenUrl;
     int bestScore = -1;
     for (const auto& a : assets->asArray()) {
@@ -399,7 +449,9 @@ ToolHubInstallResult InstallToolFromHub(const std::wstring& workspaceRoot,
         std::string low = ToLowA(nm);
         if (!MatchesAssetFilter(low, found->assetMatch)) continue;
         int score = 10;
-        if (low.ends_with(".zip")) score += 50; // natively extractable via Windows bsdtar
+        if (low.ends_with(".zip")) score += 50;
+        else if (low.ends_with(".7z")) score += (has7z ? 45 : 35);
+        else if (low.ends_with(".rar")) score += (has7z ? 35 : 25);
         else if (low.ends_with(".exe")) score += 30;
         if (low.find("x64") != std::string::npos || low.find("win64") != std::string::npos || low.find("windows") != std::string::npos) score += 20;
         if (low.find("pdb") != std::string::npos || low.find("debug") != std::string::npos || low.find("src") != std::string::npos) score -= 40;
@@ -411,7 +463,7 @@ ToolHubInstallResult InstallToolFromHub(const std::wstring& workspaceRoot,
     }
 
     if (chosenUrl.empty()) {
-        res.error = "no_compatible_windows_zip_asset";
+        res.error = "no_compatible_windows_archive_asset";
         return res;
     }
     res.assetName = chosenName;
@@ -445,9 +497,9 @@ ToolHubInstallResult InstallToolFromHub(const std::wstring& workspaceRoot,
             return res;
         }
         res.resolvedExePath = WideToUtf8(dstExe);
-    } else if (nmLow.ends_with(".zip")) {
-        if (!ExtractArchiveWindows(cacheFile, dstDir)) {
-            res.error = "zip_extract_failed";
+    } else if (nmLow.ends_with(".zip") || nmLow.ends_with(".7z") || nmLow.ends_with(".rar")) {
+        if (!ExtractArchiveWindows(cacheFile, dstDir, workspaceRoot)) {
+            res.error = "archive_extract_failed";
             return res;
         }
     } else {

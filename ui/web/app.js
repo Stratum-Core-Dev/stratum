@@ -1738,6 +1738,7 @@
     if (viewName === 'translations') { syncTranslationsHeader(); checkRunningTranslationJob(); }
     syncGameRailActive();
     if (typeof updateSidebarLiveSummary === 'function') updateSidebarLiveSummary();
+    if (typeof syncHeroCanvasLoop === 'function') syncHeroCanvasLoop();
   }
 
   document.querySelectorAll('.nav-item[data-view]').forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)));
@@ -2664,6 +2665,7 @@
     } else {
       setTimeout(updateTabScrollButtons, 25);
     }
+    if (typeof renderPlayerPacksDeck === 'function') renderPlayerPacksDeck();
   }
 
   function currentScriptExtenderLabel() {
@@ -2812,6 +2814,13 @@
         ? t('fork.player.statusActive', { mods: d.forkActiveCount, files: d.forkOverrideFiles || 0 })
         : t('fork.player.statusEmpty');
     }
+
+    if (typeof applyGameTheme === 'function') {
+      const activeEid = (curProf && curProf.engineId) || d.engineId || '';
+      applyGameTheme(activeEid);
+    }
+    if (typeof syncHeroCoverForActiveProfile === 'function') syncHeroCoverForActiveProfile();
+    if (typeof renderPlayerPacksDeck === 'function') renderPlayerPacksDeck();
   }
 
   // ---- PRE-FLIGHT GAME VERSION & SCRIPT EXTENDER GUARD ----
@@ -3910,7 +3919,60 @@
       modVScroll.offsets = [];
       modVScroll.totalH = 0;
       modVScroll.mounted = false;
-      listEl.innerHTML = `<div class="loading-state">${t('arch.emptyFilter')}</div>`;
+      const isTrulyEmptyPack = (state.layerData.mods.length === 0 && !q && state.filterMode === 'all' && !state.activeSlice);
+      if (isTrulyEmptyPack) {
+        const curProf = (state.allProfiles || state.profiles || []).find(p => p.id === state.activeProfileId);
+        const packNm = (curProf && profLabel(curProf)) || state.layerData.profileName || 'STRATUM';
+        listEl.innerHTML = `
+          <div class="empty-pack-guide">
+            <div class="epg-head">
+              <div class="epg-eyebrow">${escHtml(t('emptyPack.eyebrow'))}</div>
+              <div class="epg-title">${escHtml(t('emptyPack.title', { name: packNm }))}</div>
+              <div class="epg-sub">${escHtml(t('emptyPack.sub'))}</div>
+            </div>
+            <div class="epg-steps">
+              <div class="epg-card sheen-surface">
+                <div class="epg-step-badge">1 • ${escHtml(t('emptyPack.s1Tag'))}</div>
+                <div class="epg-card-title">${escHtml(t('emptyPack.s1Title'))}</div>
+                <div class="epg-card-desc">${escHtml(t('emptyPack.s1Desc'))}</div>
+                <div class="epg-card-actions">
+                  <button class="ribbon-btn ribbon-violet" id="epgBtnTools">${escHtml(t('emptyPack.s1Btn'))}</button>
+                </div>
+              </div>
+              <div class="epg-card sheen-surface">
+                <div class="epg-step-badge">2 • ${escHtml(t('emptyPack.s2Tag'))}</div>
+                <div class="epg-card-title">${escHtml(t('emptyPack.s2Title'))}</div>
+                <div class="epg-card-desc">${escHtml(t('emptyPack.s2Desc'))}</div>
+                <div class="epg-card-actions">
+                  <button class="ribbon-btn ribbon-emerald" id="epgBtnFork">${escHtml(t('emptyPack.s2BtnFork'))}</button>
+                  <button class="ribbon-btn ribbon-cyan" id="epgBtnNexus">${escHtml(t('emptyPack.s2BtnNexus'))}</button>
+                </div>
+              </div>
+              <div class="epg-card sheen-surface">
+                <div class="epg-step-badge">3 • ${escHtml(t('emptyPack.s3Tag'))}</div>
+                <div class="epg-card-title">${escHtml(t('emptyPack.s3Title'))}</div>
+                <div class="epg-card-desc">${escHtml(t('emptyPack.s3Desc'))}</div>
+                <div class="epg-card-actions">
+                  <button class="ribbon-btn ribbon-cyan" id="epgBtnTweaks">${escHtml(t('emptyPack.s3BtnTweaks'))}</button>
+                  <button class="ribbon-btn" id="epgBtnSort">${escHtml(t('emptyPack.s3BtnSort'))}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+        const bTools = document.getElementById('epgBtnTools');
+        const bFork  = document.getElementById('epgBtnFork');
+        const bNexus = document.getElementById('epgBtnNexus');
+        const bTweak = document.getElementById('epgBtnTweaks');
+        const bSort  = document.getElementById('epgBtnSort');
+        if (bTools) bTools.onclick = () => openToolsModal();
+        if (bFork)  bFork.onclick  = () => openForkModal();
+        if (bNexus) bNexus.onclick = () => switchView('nexus');
+        if (bTweak) bTweak.onclick = () => openTweakModal();
+        if (bSort)  bSort.onclick  = () => openSmartSortModal();
+      } else {
+        listEl.innerHTML = `<div class="loading-state">${t('arch.emptyFilter')}</div>`;
+      }
       return;
     }
 
@@ -5810,8 +5872,22 @@
           pollNexusJob();
           nexusPollTimer = setInterval(pollNexusJob, 600);
         }
-      } catch (_) {
-        showToast(t('nexus.toast.connectFirst'));
+      } catch (e) {
+        const em = String((e && e.message) || '');
+        if (em.includes('409')) {
+          showToast(L('Сейчас уже идёт загрузка другой коллекции — смотри прогресс ниже (или нажми «Отмена»).', 'Another collection is already downloading — see live progress below (or click Cancel).'));
+          const card = document.getElementById('nexusProgressCard');
+          if (card) {
+            card.classList.remove('hidden');
+            card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+          pollNexusJob();
+          if (!nexusPollTimer) nexusPollTimer = setInterval(pollNexusJob, 600);
+        } else if (em.includes('400')) {
+          showToast(t('nexus.toast.notFound'));
+        } else {
+          showToast(t('nexus.toast.connectFirst'));
+        }
       }
     };
   }
@@ -7584,6 +7660,452 @@
   document.getElementById('btnOpenOnboardingFromSettings')?.addEventListener('click', () => openOnboardingWizard(1));
   document.getElementById('emptyGoWizard')?.addEventListener('click', () => openOnboardingWizard(1));
 
+  // ============================================================================
+  // STRATUM v1.6.0-beta — TACTILE PROCEDURAL UI ENGINE
+  // Material Switcher • Per-Game Themes • Collapsible 3D VFS Drawer •
+  // Offline Procedural Hero Canvas • Custom Screenshot Cover • 1-Click Pack Deck
+  // ============================================================================
+  const GAME_THEMES = {
+    skyrimse: { cls: 'theme-skyrim', art: 'aurora', pal: ['#0a1426', '#38f2c2', '#8b5cf6'] },
+    skyrimvr: { cls: 'theme-skyrim', art: 'aurora', pal: ['#0a1426', '#38f2c2', '#8b5cf6'] },
+    oblivionremastered: { cls: 'theme-skyrim', art: 'aurora', pal: ['#0f1428', '#38bdf8', '#a78bfa'] },
+    morrowind: { cls: 'theme-skyrim', art: 'aurora', pal: ['#0e1524', '#38f2c2', '#f59e0b'] },
+    cyberpunk2077: { cls: 'theme-cyberpunk', art: 'cyber', pal: ['#190b1f', '#fcee0a', '#ff2a85'] },
+    stalker2: { cls: 'theme-stalker', art: 'fo4_radar', pal: ['#1a120a', '#fb923c', '#84cc16'] },
+    falloutnv: { cls: 'theme-stalker', art: 'fo4_radar', pal: ['#1a130b', '#fb923c', '#f59e0b'] },
+    fallout3: { cls: 'theme-stalker', art: 'fo4_radar', pal: ['#101812', '#84cc16', '#fb923c'] },
+    bg3: { cls: 'theme-bg3', art: 'aurora', pal: ['#1c0e13', '#e8b959', '#f43f5e'] },
+    baldursgate3: { cls: 'theme-bg3', art: 'aurora', pal: ['#1c0e13', '#e8b959', '#f43f5e'] },
+    witcher3: { cls: 'theme-bg3', art: 'aurora', pal: ['#1a1014', '#e8b959', '#ef4444'] },
+    eldenring: { cls: 'theme-bg3', art: 'aurora', pal: ['#19140b', '#e8b959', '#d97706'] },
+    kcd2: { cls: 'theme-bg3', art: 'aurora', pal: ['#1a120e', '#e8b959', '#b91c1c'] },
+    bannerlord: { cls: 'theme-bannerlord', art: 'bannerlord', pal: ['#18120c', '#f59e0b', '#38bdf8'] }
+  };
+  const DEFAULT_GAME_THEME = { cls: '', art: 'fo4_radar', pal: ['#091628', '#00e5ff', '#f59e0b'] };
+
+  let activeHeroTheme = DEFAULT_GAME_THEME;
+  let heroRafId = 0;
+  let heroCw = 0, heroCh = 0;
+  let heroMouseX = 0.72, heroMouseY = 0.35;
+  let heroTick = 0;
+  let heroLines = [];
+  let heroParticles = [];
+
+  function resolveGameTheme(engineId) {
+    const key = String(engineId || '').toLowerCase();
+    if (GAME_THEMES[key]) return GAME_THEMES[key];
+    if (key.includes('skyrim') || key.includes('oblivion')) return GAME_THEMES.skyrimse;
+    if (key.includes('cyberpunk')) return GAME_THEMES.cyberpunk2077;
+    if (key.includes('stalker')) return GAME_THEMES.stalker2;
+    if (key.includes('bannerlord') || key.includes('mountandblade')) return GAME_THEMES.bannerlord;
+    if (key.includes('bg3') || key.includes('baldur') || key.includes('witcher') || key.includes('elden')) return GAME_THEMES.bg3;
+    return DEFAULT_GAME_THEME;
+  }
+
+  function applyGameTheme(engineId) {
+    const theme = resolveGameTheme(engineId);
+    activeHeroTheme = theme;
+    document.body.classList.remove('theme-skyrim', 'theme-cyberpunk', 'theme-stalker', 'theme-bg3', 'theme-bannerlord');
+    if (theme.cls) document.body.classList.add(theme.cls);
+  }
+
+  function setUiMaterial(mat, silent) {
+    const safeMat = (mat === 'titanium' || mat === 'slate') ? mat : 'carbon';
+    document.body.classList.remove('mat-carbon', 'mat-titanium', 'mat-slate');
+    document.body.classList.add('mat-' + safeMat);
+    document.querySelectorAll('#matSwitcher .mat-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.mat === safeMat);
+    });
+    try { localStorage.setItem('stratum_ui_material', safeMat); } catch (_) {}
+    if (!silent) {
+      const lbl = t('mat.' + safeMat);
+      showToast(t('mat.toast', { name: lbl }));
+    }
+  }
+
+  function setRightDrawerCollapsed(collapsed, silent) {
+    const isCol = Boolean(collapsed);
+    document.body.classList.toggle('right-collapsed', isCol);
+    const btnTop = document.getElementById('btnToggleRightDrawer');
+    if (btnTop) btnTop.classList.toggle('active-toggle', !isCol);
+    try { localStorage.setItem('stratum_right_collapsed', isCol ? '1' : '0'); } catch (_) {}
+    setTimeout(() => {
+      if (typeof resizeHeroCanvas === 'function') resizeHeroCanvas();
+    }, 360);
+    if (!silent) {
+      showToast(isCol ? t('drawer.toastHidden') : t('drawer.toastShown'));
+    }
+  }
+
+  function coverStorageKey(profileId) {
+    return 'stratum_cover_' + String(profileId || '');
+  }
+
+  function getStoredCover(profileId) {
+    if (!profileId) return '';
+    try { return localStorage.getItem(coverStorageKey(profileId)) || ''; } catch (_) { return ''; }
+  }
+
+  function syncHeroCoverForActiveProfile() {
+    const img = document.getElementById('heroCoverImg');
+    const clrBtn = document.getElementById('btnHeroCoverClear');
+    if (!img) return;
+    const dataUrl = getStoredCover(state.activeProfileId);
+    if (dataUrl) {
+      img.onload = () => img.classList.add('loaded');
+      img.onerror = () => img.classList.remove('loaded');
+      img.src = dataUrl;
+      if (img.complete && img.naturalWidth > 0) img.classList.add('loaded');
+      if (clrBtn) clrBtn.classList.remove('hidden');
+    } else {
+      img.classList.remove('loaded');
+      img.removeAttribute('src');
+      if (clrBtn) clrBtn.classList.add('hidden');
+    }
+  }
+
+  function handleHeroCoverFile(file) {
+    if (!file || !state.activeProfileId) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const tmp = new Image();
+      tmp.onload = () => {
+        const maxW = 1280;
+        const scale = tmp.width > maxW ? (maxW / tmp.width) : 1;
+        const w = Math.max(1, Math.round(tmp.width * scale));
+        const h = Math.max(1, Math.round(tmp.height * scale));
+        const cv = document.createElement('canvas');
+        cv.width = w;
+        cv.height = h;
+        const c2 = cv.getContext('2d');
+        if (c2) c2.drawImage(tmp, 0, 0, w, h);
+        let compressed = '';
+        try { compressed = cv.toDataURL('image/jpeg', 0.82); } catch (_) { compressed = String(reader.result || ''); }
+        try {
+          localStorage.setItem(coverStorageKey(state.activeProfileId), compressed);
+          syncHeroCoverForActiveProfile();
+          renderPlayerPacksDeck();
+          showToast(t('hero.coverSaved'));
+        } catch (_) {
+          showToast(t('hero.coverTooBig'));
+        }
+      };
+      tmp.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function resizeHeroCanvas() {
+    const cv = document.getElementById('heroCanvas');
+    const card = document.getElementById('heroCard');
+    if (!cv || !card) return;
+    const rect = card.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    heroCw = Math.max(rect.width, 300);
+    heroCh = Math.max(rect.height, 200);
+    cv.width = Math.floor(heroCw * dpr);
+    cv.height = Math.floor(heroCh * dpr);
+    const ctx = cv.getContext('2d');
+    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    heroLines = [];
+    for (let i = 0; i < 90; i++) {
+      heroLines.push({
+        x: Math.random() * heroCw,
+        y: Math.random() * heroCh,
+        len: 50 + Math.random() * 210,
+        alpha: 0.015 + Math.random() * 0.04,
+        bright: Math.random() > 0.35
+      });
+    }
+    heroParticles = [];
+    for (let i = 0; i < 28; i++) {
+      heroParticles.push({
+        x: Math.random() * heroCw,
+        y: Math.random() * heroCh,
+        r: 0.9 + Math.random() * 1.9,
+        vx: (Math.random() - 0.35) * 0.34,
+        vy: -0.14 - Math.random() * 0.36,
+        phase: Math.random() * Math.PI * 2,
+        warm: Math.random() > 0.55
+      });
+    }
+  }
+
+  function drawHeroCanvasFrame() {
+    heroRafId = 0;
+    if (state.view !== 'player' || document.hidden || document.body.classList.contains('game-running')) return;
+    const cv = document.getElementById('heroCanvas');
+    if (!cv) return;
+    if (heroCw < 10 || heroCh < 10) resizeHeroCanvas();
+    const ctx = cv.getContext('2d');
+    if (!ctx || heroCw < 10) return;
+
+    heroTick += 0.014;
+    const style = activeHeroTheme.art || 'fo4_radar';
+    const [cBg, cPrimary, cSecondary] = activeHeroTheme.pal || DEFAULT_GAME_THEME.pal;
+
+    const baseGrad = ctx.createLinearGradient(0, 0, heroCw, heroCh);
+    baseGrad.addColorStop(0, '#070b14');
+    baseGrad.addColorStop(0.55, cBg);
+    baseGrad.addColorStop(1, '#080e1a');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, heroCw, heroCh);
+
+    for (let i = 0; i < heroLines.length; i++) {
+      const l = heroLines[i];
+      ctx.strokeStyle = l.bright ? `rgba(210, 235, 255, ${l.alpha})` : `rgba(0, 0, 0, ${l.alpha * 2.2})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(l.x, l.y);
+      ctx.lineTo(l.x + l.len, l.y + (style === 'aurora' ? 2.5 : 0));
+      ctx.stroke();
+    }
+
+    if (style === 'fo4_radar') {
+      ctx.save();
+      const rx = heroCw * 0.80, ry = heroCh * 0.46;
+      for (let r = 42; r <= 185; r += 38) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, r, 0, Math.PI * 2);
+        ctx.strokeStyle = r === 118 ? 'rgba(0, 229, 255, 0.24)' : 'rgba(255, 255, 255, 0.065)';
+        ctx.setLineDash(r % 76 === 0 ? [7, 5] : []);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      const sweep = heroTick * 0.65;
+      const radGrad = ctx.createRadialGradient(rx, ry, 8, rx, ry, 180);
+      radGrad.addColorStop(0, 'rgba(0, 229, 255, 0.22)');
+      radGrad.addColorStop(1, 'transparent');
+      ctx.fillStyle = radGrad;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.arc(rx, ry, 180, sweep, sweep + 0.72);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } else if (style === 'cyber') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 42, 133, 0.14)';
+      ctx.lineWidth = 1;
+      for (let gx = heroCw * 0.48; gx < heroCw; gx += 34) {
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx - 38, heroCh); ctx.stroke();
+      }
+      const neon = ctx.createRadialGradient(heroCw * 0.82, heroCh * 0.35, 10, heroCw * 0.82, heroCh * 0.35, 230);
+      neon.addColorStop(0, 'rgba(252, 238, 10, 0.18)');
+      neon.addColorStop(0.5, 'rgba(255, 42, 133, 0.13)');
+      neon.addColorStop(1, 'transparent');
+      ctx.fillStyle = neon;
+      ctx.fillRect(0, 0, heroCw, heroCh);
+      ctx.restore();
+    } else if (style === 'bannerlord') {
+      ctx.save();
+      const sun = ctx.createRadialGradient(heroCw * 0.82, heroCh * 0.28, 12, heroCw * 0.82, heroCh * 0.28, 250);
+      sun.addColorStop(0, 'rgba(245, 158, 11, 0.22)');
+      sun.addColorStop(0.55, 'rgba(56, 189, 248, 0.10)');
+      sun.addColorStop(1, 'transparent');
+      ctx.fillStyle = sun;
+      ctx.fillRect(0, 0, heroCw, heroCh);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.08)';
+      ctx.lineWidth = 1.2;
+      for (let k = 0; k < 5; k++) {
+        ctx.beginPath();
+        ctx.moveTo(heroCw * (0.55 + k * 0.1), 0);
+        ctx.lineTo(heroCw * (0.42 + k * 0.12), heroCh);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else {
+      ctx.save();
+      for (let b = 0; b < 3; b++) {
+        ctx.beginPath();
+        const baseY = heroCh * (0.28 + b * 0.16);
+        ctx.moveTo(0, baseY);
+        for (let x = 0; x <= heroCw; x += 30) {
+          const wave = Math.sin(x * 0.008 + heroTick * (1.05 + b * 0.28) + b) * 24;
+          ctx.lineTo(x, baseY + wave);
+        }
+        ctx.lineTo(heroCw, heroCh); ctx.lineTo(0, heroCh); ctx.closePath();
+        const aurGrad = ctx.createLinearGradient(0, baseY - 30, 0, baseY + 90);
+        aurGrad.addColorStop(0, cPrimary + '30');
+        aurGrad.addColorStop(1, 'transparent');
+        ctx.fillStyle = aurGrad;
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    const lx = heroMouseX * heroCw;
+    const ly = heroMouseY * heroCh;
+    const spot = ctx.createRadialGradient(lx, ly, 8, lx, ly, 240);
+    spot.addColorStop(0, 'rgba(255, 255, 255, 0.10)');
+    spot.addColorStop(0.5, 'rgba(255, 255, 255, 0.025)');
+    spot.addColorStop(1, 'transparent');
+    ctx.fillStyle = spot;
+    ctx.fillRect(0, 0, heroCw, heroCh);
+
+    for (let i = 0; i < heroParticles.length; i++) {
+      const p = heroParticles[i];
+      p.x += p.vx;
+      p.y += (style === 'aurora') ? Math.abs(p.vy) * 0.7 : p.vy;
+      if (p.y < -6) { p.y = heroCh + 6; p.x = Math.random() * heroCw; }
+      if (p.y > heroCh + 6) { p.y = -6; p.x = Math.random() * heroCw; }
+      if (p.x < -6) p.x = heroCw + 6;
+      if (p.x > heroCw + 6) p.x = -6;
+      const tw = 0.35 + 0.55 * Math.abs(Math.sin(heroTick * 2 + p.phase));
+      ctx.fillStyle = p.warm ? cSecondary : cPrimary;
+      ctx.globalAlpha = tw * 0.65;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    heroRafId = requestAnimationFrame(drawHeroCanvasFrame);
+  }
+
+  function syncHeroCanvasLoop() {
+    const shouldRun = (state.view === 'player' && !document.hidden && !document.body.classList.contains('game-running'));
+    if (shouldRun) {
+      resizeHeroCanvas();
+      if (!heroRafId) heroRafId = requestAnimationFrame(drawHeroCanvasFrame);
+    } else if (heroRafId) {
+      cancelAnimationFrame(heroRafId);
+      heroRafId = 0;
+    }
+  }
+
+  function renderPlayerPacksDeck() {
+    const deck = document.getElementById('playerPacksDeck');
+    const heading = document.getElementById('playerPacksHeading');
+    if (!deck) return;
+    const list = state.allProfiles && state.allProfiles.length ? state.allProfiles : (state.profiles || []);
+    if (heading) heading.textContent = t('deck.titleCount', { count: list.length });
+
+    const tiles = list.map(p => {
+      const isAct = (p.id === state.activeProfileId);
+      const label = profLabel(p);
+      const th = resolveGameTheme(p.engineId);
+      const grad = `linear-gradient(135deg, ${th.pal[0]}, ${th.pal[1]}44, ${th.pal[2]}33)`;
+      const cover = getStoredCover(p.id);
+      const imgHtml = cover ? `<img src="${cover}" alt="" />` : '';
+      const activeBadge = isAct ? `<span class="col-active-pill">${escHtml(t('deck.active'))}</span>` : '';
+      return `
+        <button class="col-tile sheen-surface ${isAct ? 'active' : ''}" data-deck-prof="${escHtml(p.id)}">
+          <div class="col-thumb" style="background: ${grad};">
+            ${imgHtml}
+            <span class="col-origin">${escHtml(p.gameTag || 'VFS')}</span>
+            ${activeBadge}
+          </div>
+          <div class="col-info">
+            <div class="col-name" title="${escHtml(label)}">${escHtml(label)}</div>
+            <div class="col-meta">
+              <span>${escHtml(p.gameName || p.engineId || 'STRATUM')}</span>
+              <span>${p.isRunning ? '● LIVE' : ''}</span>
+            </div>
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    const addForgeTile = `
+      <button class="col-tile col-tile-add sheen-surface" id="deckNewPackTile">
+        <div class="col-add-plus">✨</div>
+        <div class="col-name">${escHtml(t('deck.newPackTitle'))}</div>
+        <div class="col-meta" style="justify-content:center">${escHtml(t('deck.newPackSub'))}</div>
+      </button>
+    `;
+    const goNexusTile = `
+      <button class="col-tile col-tile-add sheen-surface" id="deckGoNexusTile">
+        <div class="col-add-plus">🌐</div>
+        <div class="col-name">${escHtml(t('deck.nexusTitle'))}</div>
+        <div class="col-meta" style="justify-content:center">${escHtml(t('deck.nexusSub'))}</div>
+      </button>
+    `;
+
+    deck.innerHTML = tiles + addForgeTile + goNexusTile;
+    deck.querySelectorAll('[data-deck-prof]').forEach(btn => {
+      btn.onclick = () => {
+        const pid = btn.getAttribute('data-deck-prof');
+        if (pid && pid !== state.activeProfileId) switchToProfile(pid, false);
+      };
+    });
+    const bNew = document.getElementById('deckNewPackTile');
+    const bNex = document.getElementById('deckGoNexusTile');
+    if (bNew) bNew.onclick = () => openForgeModal();
+    if (bNex) bNex.onclick = () => switchView('nexus');
+  }
+
+  function initTactileUi() {
+    // 1. Restore saved chassis texture material
+    let savedMat = 'carbon';
+    try { savedMat = localStorage.getItem('stratum_ui_material') || 'carbon'; } catch (_) {}
+    setUiMaterial(savedMat, true);
+
+    document.querySelectorAll('#matSwitcher .mat-btn').forEach(btn => {
+      btn.addEventListener('click', () => setUiMaterial(btn.dataset.mat, false));
+    });
+
+    // 2. Restore & bind Collapsible 3D VFS Right Panel
+    let savedCollapsed = false;
+    try { savedCollapsed = localStorage.getItem('stratum_right_collapsed') === '1'; } catch (_) {}
+    setRightDrawerCollapsed(savedCollapsed, true);
+
+    const toggleDrawer = () => setRightDrawerCollapsed(!document.body.classList.contains('right-collapsed'), false);
+    document.getElementById('btnToggleRightDrawer')?.addEventListener('click', toggleDrawer);
+    document.getElementById('btnCollapseRightPanel')?.addEventListener('click', () => setRightDrawerCollapsed(true, false));
+
+    // 3. Home Hero Quick Dock buttons (Forge / Tools / Tweaks) + Custom Cover Upload
+    document.getElementById('playerForgeNewBtn')?.addEventListener('click', () => openForgeModal());
+    document.getElementById('playerToolsBtn')?.addEventListener('click', () => openToolsModal());
+    document.getElementById('playerTweakBtn')?.addEventListener('click', () => openTweakModal());
+
+    const coverInp = document.getElementById('heroCoverInput');
+    document.getElementById('btnHeroCoverUpload')?.addEventListener('click', () => { if (coverInp) coverInp.click(); });
+    if (coverInp) {
+      coverInp.addEventListener('change', (ev) => {
+        const f = ev.target.files && ev.target.files[0];
+        if (f) handleHeroCoverFile(f);
+        ev.target.value = '';
+      });
+    }
+    document.getElementById('btnHeroCoverClear')?.addEventListener('click', () => {
+      if (!state.activeProfileId) return;
+      try { localStorage.removeItem(coverStorageKey(state.activeProfileId)); } catch (_) {}
+      syncHeroCoverForActiveProfile();
+      renderPlayerPacksDeck();
+      showToast(t('hero.coverCleared'));
+    });
+
+    // 4. O(1) Throttled Specular Cursor Sheen (Zero layout thrashing)
+    let sheenRaf = 0;
+    let lastEv = null;
+    document.addEventListener('pointermove', (ev) => {
+      lastEv = ev;
+      if (sheenRaf) return;
+      sheenRaf = requestAnimationFrame(() => {
+        sheenRaf = 0;
+        if (!lastEv || !lastEv.target || typeof lastEv.target.closest !== 'function') return;
+        const surf = lastEv.target.closest('.sheen-surface');
+        if (!surf) return;
+        const rect = surf.getBoundingClientRect();
+        const x = lastEv.clientX - rect.left;
+        const y = lastEv.clientY - rect.top;
+        surf.style.setProperty('--mx', x + 'px');
+        surf.style.setProperty('--my', y + 'px');
+        if (surf.id === 'heroCard' && rect.width > 0 && rect.height > 0) {
+          heroMouseX = x / rect.width;
+          heroMouseY = y / rect.height;
+        }
+      });
+    }, { passive: true });
+
+    window.addEventListener('resize', () => {
+      if (state.view === 'player') resizeHeroCanvas();
+    });
+    document.addEventListener('visibilitychange', syncHeroCanvasLoop);
+  }
+
   // ---- BOOT SEQUENCE (Settings + i18n first, then profiles & live telemetry) ----
   async function boot() {
     try {
@@ -7593,6 +8115,7 @@
     } catch (_) {}
 
     await i18n.init(state.settings.language || 'ru', TOKEN);
+    initTactileUi();
     syncSettingsUI();
     state.mode = (state.settings.defaultMode === 'architect') ? 'architect' : 'player';
     applyUxModeBodyClass();

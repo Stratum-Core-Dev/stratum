@@ -30,7 +30,7 @@ bool IsOfficialCreationPlugin(const std::string& engineLow, const std::string& n
     if (nameLow.rfind("cc", 0) == 0 && (nameLow.ends_with(".esl") || nameLow.ends_with(".esm"))) return true;
     static const std::unordered_set<std::string> kOfficial = {
         "fallout4.esm", "dlcrobot.esm", "dlcworkshop01.esm", "dlccoast.esm", "dlcworkshop02.esm", "dlcworkshop03.esm", "dlcnukaworld.esm", "dlcultrahighresolution.esm",
-        "skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm", "dragonborn.esm",
+        "skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm", "dragonborn.esm", "_resourcepack.esl",
         "starfield.esm", "shatteredspace.esm", "oldmars.esm", "constellation.esm", "sfbgs003.esm", "sfbgs004.esm", "sfbgs006.esm", "sfbgs007.esm", "sfbgs008.esm",
         "falloutnv.esm", "deadmoney.esm", "honesthearts.esm", "oldworldblues.esm", "lonesomeroad.esm", "gunrunnersarsenal.esm",
         "fallout3.esm", "anchorage.esm", "thepitt.esm", "brokensteel.esm", "pointlookout.esm", "zeta.esm",

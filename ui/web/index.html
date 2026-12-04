@@ -5,11 +5,67 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>STRATUM — Virtual Strata Engine</title>
   <link rel="icon" type="image/x-icon" href="/assets/stratum.ico" />
-  <link rel="stylesheet" href="/styles.css?v=150" />
+  <link rel="stylesheet" href="/styles.css?v=160" />
 </head>
-<body>
+<body class="mat-carbon">
   <!-- Milled Basalt Titanium Outer Monolith Chassis -->
   <div class="monolith-shell" id="monolithShell">
+    <!-- Procedural SVG Tactile Texture Library (Carbon 3K, Brushed Titanium, Geo-Slate, Hex, PCB, Hatch, Topo) -->
+    <div class="chassis-texture-layer" aria-hidden="true">
+      <svg class="chassis-svg" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <pattern id="tex-carbon" width="14" height="14" patternUnits="userSpaceOnUse">
+            <rect width="14" height="14" fill="#060910" />
+            <path d="M0 0h7v7H0z" fill="#131b2b" />
+            <path d="M7 7h7v7H7z" fill="#131b2b" />
+            <path d="M0 0l7 7M7 0l7 7M0 7l7 7" stroke="rgba(255,255,255,0.12)" stroke-width="1.2" />
+            <rect x="0" y="0" width="7" height="2.4" fill="rgba(255,255,255,0.10)" />
+            <rect x="7" y="7" width="7" height="2.4" fill="rgba(255,255,255,0.10)" />
+            <rect x="7" y="0" width="2.2" height="7" fill="rgba(0,0,0,0.62)" />
+            <rect x="0" y="7" width="2.2" height="7" fill="rgba(0,0,0,0.62)" />
+          </pattern>
+          <pattern id="tex-titanium" width="180" height="26" patternUnits="userSpaceOnUse">
+            <rect width="180" height="26" fill="#151d2b" />
+            <line x1="0" y1="2" x2="180" y2="2" stroke="rgba(220,238,255,0.16)" stroke-width="1.1" />
+            <line x1="0" y1="6" x2="180" y2="6" stroke="rgba(0,0,0,0.52)" stroke-width="1.2" />
+            <line x1="0" y1="10" x2="180" y2="10" stroke="rgba(255,255,255,0.10)" stroke-width="0.9" />
+            <line x1="0" y1="15" x2="180" y2="15" stroke="rgba(210,234,255,0.18)" stroke-width="1.2" />
+            <line x1="0" y1="19" x2="180" y2="19" stroke="rgba(0,0,0,0.58)" stroke-width="1.3" />
+            <line x1="0" y1="23" x2="180" y2="23" stroke="rgba(190,224,255,0.12)" stroke-width="0.9" />
+          </pattern>
+          <pattern id="tex-slate" width="140" height="140" patternUnits="userSpaceOnUse">
+            <rect width="140" height="140" fill="#090e17" />
+            <path d="M-10 30 Q35 6 70 30 T150 30" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1.25" />
+            <path d="M-10 64 Q40 38 80 68 T150 64" fill="none" stroke="rgba(103,232,249,0.22)" stroke-width="1.35" />
+            <path d="M-10 100 Q30 78 75 108 T150 100" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1.15" />
+            <path d="M-10 128 Q45 110 90 132 T150 128" fill="none" stroke="rgba(168,85,247,0.16)" stroke-width="1.1" />
+            <circle cx="95" cy="48" r="28" fill="none" stroke="rgba(255,255,255,0.11)" stroke-width="1.1" />
+            <circle cx="95" cy="48" r="15" fill="none" stroke="rgba(103,232,249,0.18)" stroke-width="1.1" />
+          </pattern>
+          <pattern id="tex-hex" width="24" height="41.57" patternUnits="userSpaceOnUse">
+            <path d="M12 0 L24 6.93 L24 20.78 L12 27.71 L0 20.78 L0 6.93 Z M12 27.71 L12 41.57 M24 20.78 L36 27.71 M0 20.78 L-12 27.71" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="0.85" />
+          </pattern>
+          <pattern id="tex-circuit" width="44" height="44" patternUnits="userSpaceOnUse">
+            <path d="M0 10 H14 L20 16 H36 M22 0 V10 L28 16 V32 L34 38 H44 M6 44 V28 L12 22 H22" fill="none" stroke="rgba(255,255,255,0.26)" stroke-width="1.1" stroke-linecap="round" />
+            <circle cx="36" cy="16" r="2" fill="#fff" opacity="0.55" />
+            <circle cx="6" cy="28" r="1.8" fill="#fff" opacity="0.45" />
+            <circle cx="22" cy="22" r="2" fill="#fff" opacity="0.55" />
+          </pattern>
+          <pattern id="tex-hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="10" stroke="rgba(255,255,255,0.22)" stroke-width="2" />
+            <line x1="5" y1="0" x2="5" y2="10" stroke="rgba(0,0,0,0.32)" stroke-width="1.2" />
+          </pattern>
+          <pattern id="tex-topo-plate" width="52" height="52" patternUnits="userSpaceOnUse">
+            <path d="M0 14 Q16 4 28 16 T52 14 M0 34 Q18 24 32 36 T52 34" fill="none" stroke="rgba(255,255,255,0.32)" stroke-width="1.05" />
+            <ellipse cx="26" cy="26" rx="14" ry="8" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="0.9" />
+          </pattern>
+        </defs>
+        <rect class="mat-layer mat-carbon-layer" width="100%" height="100%" fill="url(#tex-carbon)" />
+        <rect class="mat-layer mat-titanium-layer" width="100%" height="100%" fill="url(#tex-titanium)" />
+        <rect class="mat-layer mat-slate-layer" width="100%" height="100%" fill="url(#tex-slate)" />
+      </svg>
+    </div>
+    <div class="ambient-light" aria-hidden="true"></div>
     <!-- Engraved Geological Strata Topography SVG Backdrop -->
     <svg class="topo-bg" viewBox="0 0 1480 880" preserveAspectRatio="none" aria-hidden="true">
       <g fill="none" stroke="rgba(94, 234, 255, 0.055)" stroke-width="1">
@@ -60,7 +116,7 @@
         <button class="mode-btn active" data-mode="architect" id="btnModeArchitect" data-i18n="mode.architect">ARCHITECT</button>
       </div>
 
-      <!-- Right Kernel Status, Dedicated Gear Trigger & Native Window Controls -->
+      <!-- Right Kernel Status, Tactile Material Switcher, 3D VFS Toggle & Native Window Controls -->
       <div class="topbar-right">
         <div class="kernel-badge" id="kernelBadge">
           <div class="kernel-text">
@@ -74,6 +130,22 @@
             <span style="--h:92%"></span>
           </div>
         </div>
+
+        <!-- Live Chassis Material Switcher (Carbon 3K / Titanium / Geo-Slate) -->
+        <div class="mat-switcher" id="matSwitcher" data-i18n-title="mat.tip" title="Переключить физическую текстуру корпуса">
+          <button class="mat-btn active" data-mat="carbon" data-i18n="mat.carbon">Карбон</button>
+          <button class="mat-btn" data-mat="titanium" data-i18n="mat.titanium">Титан</button>
+          <button class="mat-btn" data-mat="slate" data-i18n="mat.slate">Сланец</button>
+        </div>
+
+        <!-- Collapsible Right 3D VFS Drawer Toggle -->
+        <button class="drawer-toggle-btn active-toggle" id="btnToggleRightDrawer" data-i18n-title="drawer.toggleTip" title="Показать или свернуть правую 3D-панель VFS">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <line x1="15" y1="3" x2="15" y2="21" />
+          </svg>
+          <span data-i18n="drawer.toggle">3D VFS</span>
+        </button>
 
         <!-- Always-Visible OTA Update Check / Install Button (api.stratum-core.com) -->
         <button class="ota-top-pill" id="topUpdatePill" data-i18n-title="ota.pillUpdatesTip" title="Check or install STRATUM OTA update">
@@ -248,16 +320,20 @@
                 <button class="filter-pill" data-filter="conflicts" data-i18n="arch.filter.conflicts">CONFLICTS</button>
                 <button class="filter-pill" data-filter="f4se" data-i18n="arch.filter.f4se">F4SE</button>
                 <button class="clean-test-btn" id="btnCleanTestMode" data-i18n="fork.clean.btnOff" data-i18n-title="fork.clean.tip">🧪 Clean Test</button>
-                <button class="action-btn gold small" id="forgeNewPackBtn" data-i18n-title="forge.btn.open" title="New Modpack Forge">✨</button>
-                <button class="action-btn violet small" id="archToolsBtn" data-i18n-title="tools.btn.open" title="VFS Tools &amp; Tool Hub">🛠</button>
-                <button class="action-btn cyan small" id="archTweakStudioBtn" data-i18n-title="tweak.btn.open" title="STRATUM Tweak Studio">🎛</button>
-                <button class="action-btn emerald small" id="archPatcherBtn" data-i18n-title="patcher.btn.open" title="STRATUM Native Conflict Patcher">🧩</button>
-                <button class="action-btn ghost small" id="archAutoSortBtn" data-i18n-title="smartsort.btn.open" title="STRATUM Smart Sorter v2">⇅</button>
-                <button class="action-btn cyan small" id="archStratumListBtn" data-i18n-title="slist.btn.open" title=".stratumlist Modpack Studio">📦</button>
-                <button class="action-btn cyan small" id="archDisplayBtn" data-i18n-title="display.btn.open" title="Экран и графика">🖥</button>
-                <button class="action-btn ghost small" id="archSavesBtn" data-i18n-title="saves.btn.open" title="Сохранения">💾</button>
-                <button class="fork-add-btn" id="btnOpenForkModal" data-i18n="arch.btn.addFork">+ Fork Mod</button>
               </div>
+            </div>
+
+            <!-- Dedicated Wrapping Tactile Tools Ribbon (ZERO Clipping, Clear Human Labels!) -->
+            <div class="arch-tools-ribbon" id="archToolsRibbon">
+              <button class="ribbon-btn ribbon-gold" id="forgeNewPackBtn" data-i18n="arch.ribbon.forge" data-i18n-title="forge.btn.open" title="Создать новую сборку">✨ Новая сборка</button>
+              <button class="ribbon-btn ribbon-violet" id="archToolsBtn" data-i18n="arch.ribbon.tools" data-i18n-title="tools.btn.open" title="Утилиты для игры">🛠 Утилиты</button>
+              <button class="ribbon-btn ribbon-cyan" id="archTweakStudioBtn" data-i18n="arch.ribbon.tweaks" data-i18n-title="tweak.btn.open" title="Настройки и оптимизация игры">🎛 Твики</button>
+              <button class="ribbon-btn ribbon-emerald" id="archPatcherBtn" data-i18n="arch.ribbon.patcher" data-i18n-title="patcher.btn.open" title="Встроенный патчер конфликтов">🧩 Патчер</button>
+              <button class="ribbon-btn" id="archAutoSortBtn" data-i18n="arch.ribbon.sort" data-i18n-title="smartsort.btn.open" title="Умная сортировка порядка загрузки">⇅ Сортировка</button>
+              <button class="ribbon-btn ribbon-cyan" id="archStratumListBtn" data-i18n="arch.ribbon.slist" data-i18n-title="slist.btn.open" title="Экспорт / импорт .stratumlist">📦 .stratumlist</button>
+              <button class="ribbon-btn" id="archDisplayBtn" data-i18n="arch.ribbon.display" data-i18n-title="display.btn.open" title="Экран и графика">🖥 Экран</button>
+              <button class="ribbon-btn" id="archSavesBtn" data-i18n="arch.ribbon.saves" data-i18n-title="saves.btn.open" title="Сохранения">💾 Сейвы</button>
+              <button class="fork-add-btn ribbon-end" id="btnOpenForkModal" data-i18n="arch.btn.addFork">+ Свой мод</button>
             </div>
 
             <!-- ForkOverwrite Rebuild Advisory Banner (shown after Base Delta Update if generated outputs exist) -->
@@ -298,17 +374,58 @@
             </div>
           </div>
 
-          <!-- VIEW 2: PLAYER MODE (1-CLICK WABBAJACK EXPERIENCE) -->
+          <!-- VIEW 2: PLAYER MODE (TACTILE HERO CANVAS + 1-CLICK PACK DECK) -->
           <div class="view" id="view-player">
             <div class="player-hero">
-              <div class="player-tag" data-i18n="player.tag">STRATUM PLAYER MODE • 1-CLICK ISOLATED VFS</div>
-              <div class="player-title-row">
-                <h1 id="playerPackTitle">Fallout 4 — Heavy 335-Mod Suite</h1>
-                <button class="player-rename-btn hidden" id="playerRenameBtn" title="Переименовать профиль">✎</button>
+              <!-- Procedural Tactile Hero Card with Live Local Canvas + Custom Screenshot Support -->
+              <div class="tactile-hero-card sheen-surface" id="heroCard">
+                <canvas id="heroCanvas" aria-hidden="true"></canvas>
+                <img id="heroCoverImg" class="hero-cover-img" alt="" />
+                <div class="hero-texture-overlay" aria-hidden="true"></div>
+                <span class="rivet tl" aria-hidden="true"></span>
+                <span class="rivet tr" aria-hidden="true"></span>
+                <span class="rivet bl" aria-hidden="true"></span>
+                <span class="rivet br" aria-hidden="true"></span>
+
+                <div class="hero-top-row">
+                  <div class="hero-status-chip">
+                    <span class="hero-pulse-dot"></span>
+                    <span class="player-tag-inline" data-i18n="player.tag">STRATUM • 1-CLICK VFS</span>
+                  </div>
+                  <div class="player-meta-row" id="playerMetaRow">
+                    <span class="player-engine-pill" id="playerEnginePill">FO4</span>
+                    <span class="player-slug-pill" id="playerSlugPill">—</span>
+                    <button class="hero-cover-chip" id="btnHeroCoverUpload" data-i18n="hero.coverBtn" data-i18n-title="hero.coverTip" title="Поставить свой скриншот на обложку сборки">🖼 Свой скрин</button>
+                    <button class="hero-cover-chip hero-cover-clear hidden" id="btnHeroCoverClear" data-i18n-title="hero.coverClearTip" title="Вернуть живой фон">✕</button>
+                    <input type="file" id="heroCoverInput" accept="image/*" style="display:none" />
+                  </div>
+                </div>
+
+                <div class="hero-main-body">
+                  <div class="player-title-row">
+                    <h1 id="playerPackTitle">STRATUM Modpack</h1>
+                    <button class="player-rename-btn hidden" id="playerRenameBtn" title="Переименовать профиль">✎</button>
+                  </div>
+                  <p class="player-desc" id="playerDescText" data-i18n-html="player.desc"></p>
+                </div>
+
+                <!-- Clear Human-Labeled Primary Action Dock -->
+                <div class="hero-quick-dock">
+                  <button class="hero-dock-btn hero-dock-gold" id="playerForgeNewBtn" data-i18n="arch.ribbon.forge">✨ Новая сборка</button>
+                  <button class="hero-dock-btn hero-dock-violet" id="playerToolsBtn" data-i18n="arch.ribbon.tools">🛠 Утилиты</button>
+                  <button class="hero-dock-btn hero-dock-cyan" id="playerTweakBtn" data-i18n="arch.ribbon.tweaks">🎛 Твики</button>
+                  <button class="hero-dock-btn" id="playerQuickDisplayBtn" data-i18n="display.btn.open">🖥 Экран и графика</button>
+                  <button class="hero-dock-btn" id="playerQuickSavesBtn" data-i18n="saves.btn.open">💾 Сохранения</button>
+                </div>
               </div>
-              <div class="player-meta-row" id="playerMetaRow">
-                <span class="player-engine-pill" id="playerEnginePill">FO4</span>
-                <span class="player-slug-pill" id="playerSlugPill">—</span>
+
+              <!-- 1-Click Installed Modpacks Deck -->
+              <div class="packs-deck-section" id="playerPacksSection">
+                <div class="deck-head">
+                  <span class="deck-title" id="playerPacksHeading" data-i18n="deck.title">Мои сборки</span>
+                  <span class="deck-hint" data-i18n="deck.hint">Кликни по любой сборке — VFS и тема переключатся мгновенно</span>
+                </div>
+                <div class="collections-deck" id="playerPacksDeck"></div>
               </div>
 
               <!-- Human-friendly Game Path & Quick Switch Strip -->
@@ -318,8 +435,6 @@
                   <div class="gp-label" data-i18n="player.gamePathLabel">Папка игры (.exe)</div>
                   <div class="gp-val" id="playerGamePathVal">—</div>
                 </div>
-                <button class="action-btn cyan small" id="playerQuickDisplayBtn" data-i18n="display.btn.open">🖥 Экран и графика</button>
-                <button class="action-btn ghost small" id="playerQuickSavesBtn" data-i18n="saves.btn.open">💾 Сохранения</button>
                 <button class="action-btn ghost small" id="playerChangeGameDirBtn" data-i18n="player.btnChangeGame">📂 Сменить папку</button>
               </div>
 
@@ -328,39 +443,42 @@
                 <h2 data-i18n="empty.title">Добро пожаловать в STRATUM! С чего начнём?</h2>
                 <p data-i18n="empty.sub">Здесь пока нет ни одной сборки. Выбери любой удобный способ — STRATUM не трогает оригинальные файлы игры.</p>
                 <div class="empty-cards-grid">
-                  <button class="empty-card" id="emptyGoNexus">
+                  <button class="empty-card sheen-surface" id="emptyGoNexus">
                     <span class="ec-ic">🌐</span>
                     <strong data-i18n="empty.nexusTitle">Скачать коллекцию с Nexus</strong>
                     <span data-i18n="empty.nexusSub">Вставь ссылку — автоустановка модов, FOMOD и порядка загрузки</span>
                   </button>
-                  <button class="empty-card" id="emptyGoImport">
+                  <button class="empty-card sheen-surface" id="emptyGoImport">
                     <span class="ec-ic">📥</span>
                     <strong data-i18n="empty.importTitle">Перенести из MO2 / Vortex</strong>
                     <span data-i18n="empty.importSub">100% без копирования файлов — старый менеджер не пострадает</span>
                   </button>
-                  <button class="empty-card" id="emptyGoWizard">
+                  <button class="empty-card sheen-surface" id="emptyGoWizard">
                     <span class="ec-ic">🧭</span>
                     <strong data-i18n="empty.wizardTitle">Настроить папки и игры</strong>
                     <span data-i18n="empty.wizardSub">Выбрать диск для сборок и указать папки установленных игр</span>
                   </button>
                 </div>
               </div>
-              <p class="player-desc" id="playerDescText" data-i18n-html="player.desc"></p>
 
               <div class="player-kpis">
-                <div class="kpi-card">
+                <div class="kpi-card sheen-surface">
+                  <svg class="kpi-tex-bg" aria-hidden="true"><rect width="100%" height="100%" fill="url(#tex-hex)" /></svg>
                   <span class="kpi-label" data-i18n="player.kpi.mods">ACTIVE STRATA</span>
                   <strong class="kpi-val" id="kpiMods">—</strong>
                 </div>
-                <div class="kpi-card">
+                <div class="kpi-card sheen-surface">
+                  <svg class="kpi-tex-bg" aria-hidden="true"><rect width="100%" height="100%" fill="url(#tex-circuit)" /></svg>
                   <span class="kpi-label" data-i18n="player.kpi.files">VIRTUAL FILES</span>
                   <strong class="kpi-val" id="kpiFiles">—</strong>
                 </div>
-                <div class="kpi-card">
+                <div class="kpi-card sheen-surface">
+                  <svg class="kpi-tex-bg" aria-hidden="true"><rect width="100%" height="100%" fill="url(#tex-hatch)" /></svg>
                   <span class="kpi-label" data-i18n="player.kpi.f4se">F4SE PLUGINS</span>
                   <strong class="kpi-val" id="kpiF4se">—</strong>
                 </div>
-                <div class="kpi-card">
+                <div class="kpi-card sheen-surface">
+                  <svg class="kpi-tex-bg" aria-hidden="true"><rect width="100%" height="100%" fill="url(#tex-topo-plate)" /></svg>
                   <span class="kpi-label" data-i18n="player.kpi.size">TOTAL PAYLOAD</span>
                   <strong class="kpi-val" id="kpiSize">—</strong>
                 </div>
@@ -854,36 +972,45 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
         </div>
       </main>
 
-      <!-- RIGHT TELEMETRY STACK (3 RECESSED STRATA GLASS CARDS) -->
-      <aside class="right-col">
+      <!-- RIGHT TELEMETRY STACK (3 RECESSED STRATA GLASS CARDS, COLLAPSIBLE!) -->
+      <aside class="right-col" id="rightTelemetryCol">
         <!-- 1. INTERACTIVE 3D ISOMETRIC VFS STACK -->
         <section class="strata-glass widget-vfs">
           <div class="widget-head">
             <span data-i18n="vfs.title">VIRTUAL FILE SYSTEM</span>
-            <span class="widget-hint" data-i18n="vfs.hint">CLICK SLICE TO FILTER</span>
+            <div class="widget-head-right">
+              <span class="widget-hint" data-i18n="vfs.hint">CLICK SLICE TO FILTER</span>
+              <button class="vfs-collapse-btn" id="btnCollapseRightPanel" data-i18n="drawer.hide" data-i18n-title="drawer.toggleTip" title="Свернуть панель">→</button>
+            </div>
           </div>
           <div class="vfs-3d-stage" id="vfsStack">
             <div class="vfs-plate plate-fork" data-slice="fork">
+              <svg class="plate-tex" aria-hidden="true"><rect width="100%" height="100%" fill="url(#tex-topo-plate)" /></svg>
               <span class="plate-tag" data-i18n="fork.plate">USER FORK • ANTI-R11</span>
               <span class="plate-cnt" id="cnt-fork">0</span>
             </div>
             <div class="vfs-plate plate-top" data-slice="overrides">
+              <svg class="plate-tex" aria-hidden="true"><rect width="100%" height="100%" fill="url(#tex-hatch)" /></svg>
               <span class="plate-tag" data-i18n="vfs.plate.overrides">VFS • OVERRIDES</span>
               <span class="plate-cnt" id="cnt-overrides">0</span>
             </div>
             <div class="vfs-plate plate-2" data-slice="f4se">
+              <svg class="plate-tex" aria-hidden="true"><rect width="100%" height="100%" fill="url(#tex-circuit)" /></svg>
               <span class="plate-tag" data-i18n="vfs.plate.f4se">F4SE • DLLs</span>
               <span class="plate-cnt" id="cnt-f4se">0</span>
             </div>
             <div class="vfs-plate plate-3" data-slice="scripts">
+              <svg class="plate-tex" aria-hidden="true"><rect width="100%" height="100%" fill="url(#tex-circuit)" /></svg>
               <span class="plate-tag" data-i18n="vfs.plate.scripts">SCRIPTS • UI</span>
               <span class="plate-cnt" id="cnt-scripts">0</span>
             </div>
             <div class="vfs-plate plate-4" data-slice="textures">
+              <svg class="plate-tex" aria-hidden="true"><rect width="100%" height="100%" fill="url(#tex-hex)" /></svg>
               <span class="plate-tag" data-i18n="vfs.plate.textures">TEXTURES • MESHES</span>
               <span class="plate-cnt" id="cnt-textures">0</span>
             </div>
             <div class="vfs-plate plate-base" data-slice="plugins">
+              <svg class="plate-tex" aria-hidden="true"><rect width="100%" height="100%" fill="url(#tex-hex)" /></svg>
               <span class="plate-tag" data-i18n="vfs.plate.plugins">PLUGINS • BA2 BASE</span>
               <span class="plate-cnt" id="cnt-plugins">0</span>
             </div>
@@ -2085,7 +2212,7 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/i18n.js?v=150"></script>
-  <script src="/app.js?v=150"></script>
+  <script src="/i18n.js?v=160"></script>
+  <script src="/app.js?v=160"></script>
 </body>
 </html>

@@ -9,7 +9,7 @@
   <a href="#russian--описание-на-русском"><strong>Русская версия</strong></a>
 </p>
 
-> **Active Beta (`v1.5.0-beta — "FORGE"`):** STRATUM is in **active beta development** — I am continuously testing it across real games, improving performance, and expanding modular engine support via JSON archetypes (`59+` games across `12` engine families). Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
+> **Active Beta (`v1.6.0-beta — "TACTILE"`):** STRATUM is in **active beta development** — I am continuously testing it across real games, improving performance, and expanding modular engine support via JSON archetypes (`59+` games across `12` engine families). Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
 
 ---
 
@@ -71,6 +71,10 @@ Summary from live tests on Windows 11 (`Ryzen 5 7500F` / `RTX 4070` / `32 GB RAM
 - **Deep Crash Radar & Engine Doctor:** attributes crash logs (`Buffout 4`, `Crash Logger SSE`, `RED4ext`, `StratumAbort`) directly to the owning VFS mod; detects and fixes Creation Engine plugin/BA2 limits before launch; includes a non-destructive **Turbo Archive Compiler** (`Loose -> BA2 / BSA v105`) and official **Windows 11 Dev Drive (ReFS)** diagnostics (zero antivirus exclusions required).
 - **Nexus Collections Autopilot + BYOF `.wabbajack` + Octodiff:** clean-room `fomod/ModuleConfig.xml` installer with FOMOD memory, in-memory `BSDIFF40` & streaming `OCTODELTA` patching, and 8-language Nexus translation finder.
 - **Built-in STRATUM Tweak Studio & Native Conflict Patcher (All Engines):** declarative per-archetype tweaker (built-in non-destructive BethINI for Creation, `Engine.ini`/`GameUserSettings.ini` for Unreal 4/5, `UserSettings.json` for REDengine, `BepInEx.cfg` for Unity) + universal 3-way JSON/INI/CFG/YAML merger for all 59+ games and native C++20 binary TES4 `LVLI`/`LVLN`/`LVSP`/`FLST` merger into a 0-slot `ESP-FE` (`StratumMergedPatch.esp`), with 1-click Time Machine rollback.
+- **Tactile Procedural-Texture UI, 4K/HiDPI Scaling & `.7z`/`.rar` Archive Engine (`v1.6.0-beta`):**
+  - **Live Chassis Materials & Full-Monolith Game Themes:** switchable 100% offline SVG procedural textures (**Carbon 3K / Brushed Titanium / Geo-Slate**) shining through smoked glass, cursor-reactive specular sheen, and automatic full-monolith accent themes per game (Skyrim Aurora, Bannerlord Molten Gold, Cyberpunk Night City Neon, S.T.A.L.K.E.R. Zone Amber, BG3 Arcane Gold, Fallout 4 Steel Cyan).
+  - **Collapsible 3D VFS Panel + Revamped Home & Single-Row Labeled Toolbar:** 1-click collapsible 3D VFS drawer (`+338 px` workspace) with etched SVG plate textures, offline procedural Hero canvas (`0%` idle GPU when inactive) with custom modpack screenshot cover upload, 1-click My Modpacks deck, non-clipping labeled tools ribbon, and a 3-step starter guide for newly created empty modpacks.
+  - **Native Per-Monitor 4K / High-DPI Scaling (`100%–300%`) & `.7z`/`.rar` Extraction:** crisp native scaling across 1080p, 1440p, 4K monitors, and 4K TVs (`WM_DPICHANGED` + smart WebView2 auto-fit zoom), plus automatic `7z.exe` / Win11 `tar.exe` extraction for `.7z` and `.rar` releases in Official Tool Hub and `.stratumlist`.
 - **Modpack Forge Wizard, Official Tool Hub, Smart Sorter v2 & Native `.stratumlist` Format (`v1.5.0-beta`):**
   - **Modpack Forge (`✨`):** human-friendly 1-click modpack creator across all 59+ games with isolated saves, configs, and recommended Tweak Studio presets.
   - **Official Tool Hub:** 24 open-source modding tools across all 12 archetypes fetched directly from authors' GitHub Releases (SHA-256 verified) and auto-bound into VFS tools or mounted as top layers.

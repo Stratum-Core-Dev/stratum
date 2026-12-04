@@ -556,11 +556,46 @@ using FnCreateWebView2Env = HRESULT (STDAPICALLTYPE*)(
     ICoreWebView2EnvironmentOptions* environmentOptions,
     ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler* environmentCreatedHandler);
 
+UINT GetWindowDpiSafe(HWND hwnd) {
+    UINT dpi = 96;
+    HMODULE hUser = GetModuleHandleW(L"user32.dll");
+    if (hUser) {
+        if (hwnd) {
+            using FnDpiWin = UINT (WINAPI*)(HWND);
+            if (auto fn = reinterpret_cast<FnDpiWin>(GetProcAddress(hUser, "GetDpiForWindow"))) {
+                UINT v = fn(hwnd);
+                if (v >= 96) dpi = v;
+            }
+        } else {
+            using FnDpiSys = UINT (WINAPI*)();
+            if (auto fn = reinterpret_cast<FnDpiSys>(GetProcAddress(hUser, "GetDpiForSystem"))) {
+                UINT v = fn();
+                if (v >= 96) dpi = v;
+            }
+        }
+    }
+    return dpi;
+}
+
 void ResizeWebView() {
     if (!g_controller || !g_hwnd) return;
     RECT rc{};
     GetClientRect(g_hwnd, &rc);
     g_controller->put_Bounds(rc);
+
+    // High-DPI / 4K TV (e.g. 3840x2160 @ 300% -> 1280x720 logical DIPs) smart auto-fit:
+    // keeps 1.0x native sharpness on 1080p/1440p/4K@150-200%, and gently fits 1480x880 UI
+    // into smaller logical viewports (300% TV / 720p laptops) with razor-sharp native pixels!
+    double scale = static_cast<double>(GetWindowDpiSafe(g_hwnd)) / 96.0;
+    double logW  = static_cast<double>(rc.right - rc.left) / scale;
+    double logH  = static_cast<double>(rc.bottom - rc.top) / scale;
+    double zoom  = 1.0;
+    if (logW > 100.0 && logH > 100.0 && (logW < 1360.0 || logH < 780.0)) {
+        double zw = logW / 1380.0;
+        double zh = logH / 790.0;
+        zoom = std::clamp(std::min(zw, zh), 0.72, 1.0);
+    }
+    g_controller->put_ZoomFactor(zoom);
 }
 
 class ControllerCompletedHandler final : public ICoreWebView2CreateCoreWebView2ControllerCompletedHandler {
@@ -648,8 +683,23 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
-            mmi->ptMinTrackSize.x = 1120;
-            mmi->ptMinTrackSize.y = 700;
+            int dpi = static_cast<int>(GetWindowDpiSafe(hwnd));
+            RECT work{};
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+            int workW = std::max(640, static_cast<int>(work.right - work.left));
+            int workH = std::max(480, static_cast<int>(work.bottom - work.top));
+            mmi->ptMinTrackSize.x = std::min(MulDiv(980, dpi, 96), workW - 24);
+            mmi->ptMinTrackSize.y = std::min(MulDiv(620, dpi, 96), workH - 24);
+            return 0;
+        }
+        case 0x02E0 /*WM_DPICHANGED*/: {
+            const RECT* sug = reinterpret_cast<const RECT*>(lp);
+            if (sug) {
+                SetWindowPos(hwnd, nullptr, sug->left, sug->top,
+                             sug->right - sug->left, sug->bottom - sug->top,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            ResizeWebView();
             return 0;
         }
         case WM_NCHITTEST: {
@@ -827,10 +877,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int nCmdShow) {
 
     int screenW = GetSystemMetrics(SM_CXSCREEN);
     int screenH = GetSystemMetrics(SM_CYSCREEN);
-    int winW = std::min(1480, screenW - 80);
-    int winH = std::min(880, screenH - 80);
-    int posX = (screenW - winW) / 2;
-    int posY = (screenH - winH) / 2;
+    RECT workRc{ 0, 0, screenW, screenH };
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &workRc, 0);
+    int workW = std::max(640, static_cast<int>(workRc.right - workRc.left));
+    int workH = std::max(480, static_cast<int>(workRc.bottom - workRc.top));
+    int sysDpi = static_cast<int>(GetWindowDpiSafe(nullptr));
+    int marginPx = MulDiv(28, sysDpi, 96);
+    int winW = std::min(MulDiv(1480, sysDpi, 96), std::max(640, workW - marginPx));
+    int winH = std::min(MulDiv(880,  sysDpi, 96), std::max(480, workH - marginPx));
+    int posX = workRc.left + (workW - winW) / 2;
+    int posY = workRc.top  + (workH - winH) / 2;
 
     g_hwnd = CreateWindowExW(
         WS_EX_APPWINDOW,
