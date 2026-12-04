@@ -12,6 +12,7 @@
 #include "../../core/engines/turbo_archive.h"
 #include "../../core/engines/conflict_patcher.h"
 #include "../../core/engines/tool_hub.h"
+#include "../../core/engines/body_studio.h"
 #include "../../core/engines/smart_sorter.h"
 #include "../../core/engines/migrator.h"
 #include "../../core/config/config_overlay.h"
@@ -1438,6 +1439,31 @@ struct WabbajackJobState {
     stratum::nexus::WabbajackInstallProgress prog;
 };
 WabbajackJobState g_wjJob;
+
+struct BodyStudioJobState {
+    std::mutex mu;
+    bool running = false;
+    bool done = false;
+    bool ok = false;
+    bool cancelled = false;
+    std::atomic<bool> cancelFlag{ false };
+    std::string profileId;
+    std::string presetName;
+    std::string phase;
+    std::string currentLabel;
+    std::string outputDir;
+    std::string error;
+    std::string lastLogTail;
+    int batchIndex = 0;
+    int batchTotal = 0;
+    int outfitsDone = 0;
+    int outfitsTotal = 0;
+    int nifCount = 0;
+    int triCount = 0;
+    uint64_t totalBytes = 0;
+    uint64_t elapsedMs = 0;
+};
+BodyStudioJobState g_bsJob;
 
 bool PickWabbajackFileDialogW(std::wstring& outPath) {
     HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -6194,9 +6220,30 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
 
         std::wstring runExe = ResolveStratumBinary(workspaceRoot_, L"StratumRun.exe");
         std::wstring vfsDll = ResolveStratumBinary(workspaceRoot_, L"StratumVFS_x64.dll");
+        std::wstring effectiveProfilePath = pi.profilePath;
+        {
+            std::wstring exeLow = ToLowerW(exeW);
+            bool isBsOrOs = exeLow.ends_with(L"\\bodyslide.exe") ||
+                            exeLow.ends_with(L"\\bodyslide x64.exe") ||
+                            exeLow.ends_with(L"\\outfitstudio.exe") ||
+                            exeLow.ends_with(L"\\outfitstudio x64.exe");
+            if (isBsOrOs && stratum::engines::BodySlideTargetGameCode(pi.engineId) >= 0) {
+                auto rawLayers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
+                std::vector<std::wstring> activeLayers;
+                for (const auto& rl : rawLayers) if (rl.enabled) activeLayers.push_back(rl.path);
+                std::wstring sessStratum, sessOw;
+                std::string sessErr;
+                std::wstring bsOut = stratum::engines::GetBodyStudioOutputDir(pi.profileDir);
+                if (stratum::engines::PrepareBodySlideVfsSession(pi.profilePath, pi.profileDir, pi.dataDir,
+                                                                 pi.engineId, activeLayers, exeW, bsOut,
+                                                                 sessStratum, sessOw, sessErr)) {
+                    effectiveProfilePath = sessStratum;
+                }
+            }
+        }
         std::wstring flags = L" --quiet";
         if (waitTree) flags += L" --wait-tree";
-        std::wstring cmd = L"\"" + runExe + L"\"" + flags + L" \"" + pi.profilePath + L"\" \"" + vfsDll + L"\" \"" + exeW + L"\"";
+        std::wstring cmd = L"\"" + runExe + L"\"" + flags + L" \"" + effectiveProfilePath + L"\" \"" + vfsDll + L"\" \"" + exeW + L"\"";
         if (!args.empty()) cmd += L" " + Utf8ToWide(args);
 
         if (dryRun) {
@@ -6704,6 +6751,428 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["resolvedExePath"] = res.resolvedExePath;
         resp["mountedLayerDir"] = res.mountedLayerDir;
         if (!res.error.empty()) resp["error"] = res.error;
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    // ==================== V1.7.0 "BODY STUDIO": NATIVE BODYSLIDE VFS BRIDGE ====================
+    if (path == "/api/bodystudio/inspect" && method == "GET") {
+        ProfileInfo pi;
+        if (!FindProfileById(workspaceRoot_, query["profileId"], pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        auto rawLayers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
+        std::wstring bsOutDir = stratum::engines::GetBodyStudioOutputDir(pi.profileDir);
+        std::vector<std::wstring> activeLayers;
+        bool outputMounted = false;
+        for (const auto& rl : rawLayers) {
+            if (!rl.enabled) continue;
+            if (_wcsicmp(rl.path.c_str(), bsOutDir.c_str()) == 0) outputMounted = true;
+            activeLayers.push_back(rl.path);
+        }
+        std::string boundBsExe;
+        for (const auto& ct : LoadCustomVfsTools(pi.profileDir)) {
+            std::string idL = ct.id, pL = ct.exePath;
+            for (char& c : idL) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            for (char& c : pL)  if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            if (idL == "hub_bodyslide" || pL.find("bodyslide") != std::string::npos) {
+                boundBsExe = ct.exePath;
+                break;
+            }
+        }
+        auto ins = stratum::engines::InspectBodyStudio(workspaceRoot_, pi.profileDir, pi.dataDir,
+                                                       pi.engineId, activeLayers, boundBsExe, outputMounted);
+        JsonValue::Object resp;
+        resp["ok"]                   = ins.ok;
+        resp["supported"]            = ins.supported;
+        resp["targetGameCode"]       = static_cast<int64_t>(ins.targetGameCode);
+        resp["targetGameTag"]        = ins.targetGameTag;
+        resp["engineId"]             = ins.engineId;
+        resp["profileId"]            = pi.id;
+        resp["bodySlideFound"]       = ins.bodySlideFound;
+        resp["bodySlideExe"]         = ins.bodySlideExe;
+        resp["bodySlideDir"]         = ins.bodySlideDir;
+        resp["bodyGenDetected"]      = ins.bodyGenDetected;
+        resp["bodyGenModName"]       = ins.bodyGenModName;
+        resp["recommendedPreset"]    = ins.recommendedPreset;
+        resp["outputDir"]            = ins.outputDir;
+        resp["outputLayerMounted"]   = ins.outputLayerMounted;
+        resp["outputNifCount"]       = static_cast<int64_t>(ins.outputNifCount);
+        resp["outputTriCount"]       = static_cast<int64_t>(ins.outputTriCount);
+        resp["outputTotalBytes"]     = ins.outputTotalBytes;
+        resp["lastPreset"]           = ins.lastPreset;
+        resp["lastBuiltAt"]          = ins.lastBuiltAt;
+        resp["lastOutfitsRequested"] = static_cast<int64_t>(ins.lastOutfitsRequested);
+        resp["sourceLayerCount"]     = static_cast<int64_t>(ins.sourceLayerCount);
+
+        JsonValue::Array pArr;
+        for (const auto& pr : ins.presets) {
+            JsonValue::Object o;
+            o["name"]     = pr.name;
+            o["baseSet"]  = pr.baseSet;
+            o["family"]   = pr.family;
+            o["modName"]  = pr.modName;
+            o["xmlPath"]  = pr.xmlPath;
+            o["isZeroed"] = pr.isZeroed;
+            o["bust"]     = static_cast<int64_t>(pr.bust);
+            o["waist"]    = static_cast<int64_t>(pr.waist);
+            o["hips"]     = static_cast<int64_t>(pr.hips);
+            JsonValue::Array ga;
+            for (const auto& g : pr.groups) ga.push_back(g);
+            o["groups"] = std::move(ga);
+            pArr.push_back(std::move(o));
+        }
+        resp["presets"] = std::move(pArr);
+
+        JsonValue::Array oArr;
+        for (const auto& of : ins.outfits) {
+            JsonValue::Object o;
+            o["name"]       = of.name;
+            o["modName"]    = of.modName;
+            o["outputPath"] = of.outputPath;
+            o["outputFile"] = of.outputFile;
+            o["isBody"]     = of.isBody;
+            JsonValue::Array ga;
+            for (const auto& g : of.groups) ga.push_back(g);
+            o["groups"] = std::move(ga);
+            oArr.push_back(std::move(o));
+        }
+        resp["outfits"] = std::move(oArr);
+
+        JsonValue::Array gArr;
+        for (const auto& gr : ins.groups) {
+            JsonValue::Object o;
+            o["name"]        = gr.name;
+            o["memberCount"] = static_cast<int64_t>(gr.memberCount);
+            gArr.push_back(std::move(o));
+        }
+        resp["groups"] = std::move(gArr);
+
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/bodystudio/build" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_bsJob.mu);
+            if (g_bsJob.running) {
+                SendHttpResponse(s, 409, "application/json", "{\"ok\":false,\"error\":\"already_building\"}");
+                closesocket(s);
+                return;
+            }
+        }
+
+        stratum::engines::BodyStudioBuildRequest req;
+        req.workspaceRoot = workspaceRoot_;
+        req.profilePath   = pi.profilePath;
+        req.profileDir    = pi.profileDir;
+        req.dataDir       = pi.dataDir;
+        req.engineId      = pi.engineId;
+        req.presetName    = jb.get("presetName")     ? jb.get("presetName")->asString()     : "";
+        req.presetXmlPath = jb.get("presetXmlPath")  ? jb.get("presetXmlPath")->asString()  : "";
+        req.mode          = jb.get("mode")           ? jb.get("mode")->asString()           : "outfits";
+        req.groupName     = jb.get("groupName")      ? jb.get("groupName")->asString()      : "";
+        req.buildMorphs   = jb.get("buildMorphs")    ? jb.get("buildMorphs")->asBool()      : true;
+        req.cleanOutput   = jb.get("cleanOutput")    ? jb.get("cleanOutput")->asBool()      : true;
+        req.bodySlideExe  = jb.get("customExe")      ? jb.get("customExe")->asString()      : "";
+        req.directExeNoVfs = jb.get("directExeNoVfs") ? jb.get("directExeNoVfs")->asBool()  : false;
+
+        if (auto* oa = jb.get("outfits"); oa && oa->isArray()) {
+            for (const auto& item : oa->asArray()) {
+                std::string sName = item.asString();
+                if (!sName.empty()) req.outfits.push_back(std::move(sName));
+            }
+        }
+
+        auto rawLayers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
+        for (const auto& rl : rawLayers) {
+            if (rl.enabled) req.activeLayers.push_back(rl.path);
+        }
+        if (req.bodySlideExe.empty()) {
+            for (const auto& ct : LoadCustomVfsTools(pi.profileDir)) {
+                std::string idL = ct.id, pL = ct.exePath;
+                for (char& c : idL) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                for (char& c : pL)  if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (idL == "hub_bodyslide" || pL.find("bodyslide") != std::string::npos) {
+                    req.bodySlideExe = ct.exePath;
+                    break;
+                }
+            }
+        }
+
+        if (req.mode != "group" && req.outfits.empty()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"no_outfits_selected\"}");
+            closesocket(s);
+            return;
+        }
+
+        std::wstring runExe = ResolveStratumBinary(workspaceRoot_, L"StratumRun.exe");
+        std::wstring vfsDll = ResolveStratumBinary(workspaceRoot_, L"StratumVFS_x64.dll");
+
+        {
+            std::lock_guard<std::mutex> lk(g_bsJob.mu);
+            g_bsJob.running      = true;
+            g_bsJob.done         = false;
+            g_bsJob.ok           = false;
+            g_bsJob.cancelled    = false;
+            g_bsJob.cancelFlag.store(false);
+            g_bsJob.profileId    = pi.id;
+            g_bsJob.presetName   = req.presetName;
+            g_bsJob.phase        = "preparing";
+            g_bsJob.currentLabel = "Подготовка виртуального VFS-слоя...";
+            g_bsJob.outputDir    = WideToUtf8(stratum::engines::GetBodyStudioOutputDir(pi.profileDir));
+            g_bsJob.error.clear();
+            g_bsJob.lastLogTail.clear();
+            g_bsJob.batchIndex   = 0;
+            g_bsJob.batchTotal   = 0;
+            g_bsJob.outfitsDone  = 0;
+            g_bsJob.outfitsTotal = static_cast<int>(req.outfits.size());
+            g_bsJob.nifCount     = 0;
+            g_bsJob.triCount     = 0;
+            g_bsJob.totalBytes   = 0;
+            g_bsJob.elapsedMs    = 0;
+        }
+
+        std::thread([req = std::move(req), pi, runExe, vfsDll]() {
+            auto result = stratum::engines::RunBodyStudioBuild(
+                req, runExe, vfsDll, g_bsJob.cancelFlag,
+                [](const stratum::engines::BodyStudioBuildProgress& p) {
+                    std::lock_guard<std::mutex> lk(g_bsJob.mu);
+                    g_bsJob.phase        = p.phase;
+                    g_bsJob.currentLabel = p.currentLabel;
+                    g_bsJob.batchIndex   = p.batchIndex;
+                    g_bsJob.batchTotal   = p.batchTotal;
+                    g_bsJob.outfitsDone  = p.outfitsDone;
+                    g_bsJob.outfitsTotal = p.outfitsTotal;
+                    g_bsJob.nifCount     = p.nifCount;
+                    g_bsJob.triCount     = p.triCount;
+                });
+
+            if (result.ok) {
+                // Auto-mount BodySlide_Output as top fork_layer (right below mods_translations if present)
+                std::wstring outDirW = stratum::engines::GetBodyStudioOutputDir(pi.profileDir);
+                auto layers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
+                bool exists = false;
+                for (auto& l : layers) {
+                    if (_wcsicmp(l.path.c_str(), outDirW.c_str()) == 0) {
+                        l.enabled = true;
+                        l.isFork  = true;
+                        exists    = true;
+                        break;
+                    }
+                }
+                if (!exists) {
+                    size_t insertPos = 0;
+                    for (size_t i = 0; i < layers.size(); ++i) {
+                        std::wstring low = ToLowerW(layers[i].path);
+                        if (low.find(L"mods_translations") != std::wstring::npos ||
+                            low.find(L"stratum_ru_strings") != std::wstring::npos) {
+                            insertPos = i + 1;
+                        }
+                    }
+                    RawLayerEntry nl;
+                    nl.path    = outDirW;
+                    nl.enabled = true;
+                    nl.isFork  = true;
+                    layers.insert(layers.begin() + static_cast<ptrdiff_t>(insertPos), std::move(nl));
+                }
+                RewriteDataRootLayers(pi.profilePath, layers, pi.dataDir);
+                InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
+            }
+
+            std::lock_guard<std::mutex> lk(g_bsJob.mu);
+            g_bsJob.running     = false;
+            g_bsJob.done        = true;
+            g_bsJob.ok          = result.ok;
+            g_bsJob.cancelled   = result.cancelled;
+            g_bsJob.nifCount    = result.nifCount;
+            g_bsJob.triCount    = result.triCount;
+            g_bsJob.totalBytes  = result.totalBytes;
+            g_bsJob.elapsedMs   = result.elapsedMs;
+            g_bsJob.outputDir   = result.outputDir;
+            g_bsJob.error       = result.error;
+            g_bsJob.lastLogTail = result.lastLogTail;
+            g_bsJob.phase       = result.ok ? "done" : (result.cancelled ? "cancelled" : "error");
+        }).detach();
+
+        JsonValue::Object resp;
+        resp["ok"]      = true;
+        resp["started"] = true;
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/bodystudio/status" && method == "GET") {
+        JsonValue::Object resp;
+        {
+            std::lock_guard<std::mutex> lk(g_bsJob.mu);
+            resp["ok"]           = true;
+            resp["running"]      = g_bsJob.running;
+            resp["done"]         = g_bsJob.done;
+            resp["buildOk"]      = g_bsJob.ok;
+            resp["cancelled"]    = g_bsJob.cancelled;
+            resp["profileId"]    = g_bsJob.profileId;
+            resp["presetName"]   = g_bsJob.presetName;
+            resp["phase"]        = g_bsJob.phase;
+            resp["currentLabel"] = g_bsJob.currentLabel;
+            resp["outputDir"]    = g_bsJob.outputDir;
+            resp["error"]        = g_bsJob.error;
+            resp["lastLogTail"]  = g_bsJob.lastLogTail;
+            resp["batchIndex"]   = static_cast<int64_t>(g_bsJob.batchIndex);
+            resp["batchTotal"]   = static_cast<int64_t>(g_bsJob.batchTotal);
+            resp["outfitsDone"]  = static_cast<int64_t>(g_bsJob.outfitsDone);
+            resp["outfitsTotal"] = static_cast<int64_t>(g_bsJob.outfitsTotal);
+            resp["nifCount"]     = static_cast<int64_t>(g_bsJob.nifCount);
+            resp["triCount"]     = static_cast<int64_t>(g_bsJob.triCount);
+            resp["totalBytes"]   = g_bsJob.totalBytes;
+            resp["elapsedMs"]    = g_bsJob.elapsedMs;
+        }
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/bodystudio/cancel" && method == "POST") {
+        g_bsJob.cancelFlag.store(true, std::memory_order_release);
+        SendHttpResponse(s, 200, "application/json", "{\"ok\":true,\"cancelling\":true}");
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/bodystudio/clear" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_bsJob.mu);
+            if (g_bsJob.running) {
+                SendHttpResponse(s, 409, "application/json", "{\"ok\":false,\"error\":\"build_in_progress\"}");
+                closesocket(s);
+                return;
+            }
+        }
+        std::wstring outDirW = stratum::engines::GetBodyStudioOutputDir(pi.profileDir);
+        auto layers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
+        std::vector<RawLayerEntry> kept;
+        for (auto& l : layers) {
+            if (_wcsicmp(l.path.c_str(), outDirW.c_str()) == 0) continue;
+            kept.push_back(std::move(l));
+        }
+        RewriteDataRootLayers(pi.profilePath, kept, pi.dataDir);
+
+        std::string clearErr;
+        bool removed = stratum::engines::ClearBodyStudioOutputFiles(pi.profileDir, clearErr);
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
+
+        JsonValue::Object resp;
+        resp["ok"] = removed;
+        if (!clearErr.empty()) resp["error"] = clearErr;
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/bodystudio/open-gui" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        auto rawLayers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
+        std::vector<std::wstring> activeLayers;
+        for (const auto& rl : rawLayers) if (rl.enabled) activeLayers.push_back(rl.path);
+        std::string boundBsExe;
+        for (const auto& ct : LoadCustomVfsTools(pi.profileDir)) {
+            std::string idL = ct.id, pL = ct.exePath;
+            for (char& c : idL) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            for (char& c : pL)  if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            if (idL == "hub_bodyslide" || pL.find("bodyslide") != std::string::npos) {
+                boundBsExe = ct.exePath;
+                break;
+            }
+        }
+        auto ins = stratum::engines::InspectBodyStudio(workspaceRoot_, pi.profileDir, pi.dataDir,
+                                                       pi.engineId, activeLayers, boundBsExe, false);
+        if (!ins.supported || !ins.bodySlideFound) {
+            SendHttpResponse(s, 200, "application/json", "{\"ok\":false,\"error\":\"bodyslide_not_found\"}");
+            closesocket(s);
+            return;
+        }
+        std::wstring bsExeW = Utf8ToWide(ins.bodySlideExe);
+        std::wstring outDirW = stratum::engines::GetBodyStudioOutputDir(pi.profileDir);
+        std::wstring sessStratum, sessOw;
+        std::string sessErr;
+        if (!stratum::engines::PrepareBodySlideVfsSession(pi.profilePath, pi.profileDir, pi.dataDir,
+                                                          pi.engineId, activeLayers, bsExeW, outDirW,
+                                                          sessStratum, sessOw, sessErr)) {
+            JsonValue::Object resp;
+            resp["ok"] = false;
+            resp["error"] = sessErr;
+            SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+            closesocket(s);
+            return;
+        }
+        std::wstring runExe = ResolveStratumBinary(workspaceRoot_, L"StratumRun.exe");
+        std::wstring vfsDll = ResolveStratumBinary(workspaceRoot_, L"StratumVFS_x64.dll");
+        std::wstring cmd = L"\"" + runExe + L"\" --quiet --no-prewarm \"" + sessStratum + L"\" \"" + vfsDll + L"\" \"" + bsExeW + L"\"";
+
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION procInfo{};
+        std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+        cmdBuf.push_back(L'\0');
+        BOOL started = CreateProcessW(runExe.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
+                                      CREATE_NO_WINDOW, nullptr, nullptr, &si, &procInfo);
+        if (!started) {
+            SendHttpResponse(s, 200, "application/json", "{\"ok\":false,\"error\":\"launch_failed\"}");
+            closesocket(s);
+            return;
+        }
+        CloseHandle(procInfo.hThread);
+        CloseHandle(procInfo.hProcess);
+
+        JsonValue::Object resp;
+        resp["ok"]        = true;
+        resp["launched"]  = true;
+        resp["outputDir"] = ins.outputDir;
         SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
         closesocket(s);
         return;

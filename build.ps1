@@ -89,6 +89,7 @@ if (Test-Path $uiExe) {
     "$root\core\engines\turbo_archive.cpp" `
     "$root\core\engines\conflict_patcher.cpp" `
     "$root\core\engines\tool_hub.cpp" `
+    "$root\core\engines\body_studio.cpp" `
     "$root\core\engines\smart_sorter.cpp" `
     "$root\core\engines\migrator.cpp" `
     "$root\core\config\config_overlay.cpp" `

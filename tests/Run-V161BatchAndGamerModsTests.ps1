@@ -58,7 +58,7 @@ Assert-T161 $allEqual "T1d: 100% key parity across all 8 locales (keys=$baseCnt 
 
 # T2: Required Batch Direct DOM IDs & clean Translations panel
 $html = [IO.File]::ReadAllText("$root\ui\web\index.html", [Text.UTF8Encoding]::new($false))
-$reqHtml = @('id="btnExtDownloadAllDirect"', 'id="btnExtStopDirect"', 'styles.css?v=167', 'app.js?v=167')
+$reqHtml = @('id="btnExtDownloadAllDirect"', 'id="btnExtStopDirect"', 'styles.css?v=1', 'app.js?v=1')
 $missHtml = $reqHtml | Where-Object { $html.IndexOf($_) -lt 0 }
 Assert-T161 ($missHtml.Count -eq 0) "T2a: Batch Direct DOM elements present in index.html (missing=$($missHtml -join ','))"
 Assert-T161 (($html.IndexOf('gmPanelCard') -lt 0) -and ($html.IndexOf('btnTransGamerMods') -lt 0)) "T2b: Removed experimental Gamer-Mods panel cleanly absent from index.html"
@@ -162,7 +162,7 @@ srv.listen(port, '127.0.0.1');
     Assert-T161 ($cfg.system.stratumVersion -match '^1\.[6-9]\.\d+-beta$') "T3c: Live /api/settings reports stratumVersion=$($cfg.system.stratumVersion)"
 
     $idxBody = (Invoke-WebRequest -Uri "$base/?token=$tok" -UseBasicParsing).Content
-    Assert-T161 (($idxBody -match 'styles\.css\?v=16\d') -and ($idxBody -match 'btnExtDownloadAllDirect') -and -not ($idxBody -match 'gmPanelCard')) "T3d: Live HTTP / serves clean v1.6.x HTML"
+    Assert-T161 (($idxBody -match 'styles\.css\?v=1\d\d') -and ($idxBody -match 'btnExtDownloadAllDirect') -and -not ($idxBody -match 'gmPanelCard')) "T3d: Live HTTP / serves clean v1.6.x+ HTML"
 
     # T4: Direct External Batch Download E2E
     $extBefore = Invoke-RestMethod -Uri "$base/api/profile/external-mods?profileId=$pidKey" -Headers $hdrs

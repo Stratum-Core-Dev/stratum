@@ -103,7 +103,7 @@ try {
     Assert-T160 ($cfg.system.stratumVersion -match '^1\.[6-9]\.\d+-beta$') "T4c: Live /api/settings reports stratumVersion=$($cfg.system.stratumVersion)"
 
     $idxBody = (Invoke-WebRequest -Uri "$base/?token=$tok" -UseBasicParsing).Content
-    Assert-T160 (($idxBody -match 'styles\.css\?v=16\d') -and ($idxBody -match 'heroCanvas') -and ($idxBody -match 'arch-tools-ribbon')) "T4d: Live HTTP / serves v1.6.x Tactile HTML cleanly"
+    Assert-T160 (($idxBody -match 'styles\.css\?v=1\d\d') -and ($idxBody -match 'heroCanvas') -and ($idxBody -match 'arch-tools-ribbon')) "T4d: Live HTTP / serves v1.6.x+ Tactile HTML cleanly"
 
     $ruLoc = Invoke-RestMethod -Uri "$base/locales/ru.json?v=160"
     $enLoc = Invoke-RestMethod -Uri "$base/locales/en.json?v=160"

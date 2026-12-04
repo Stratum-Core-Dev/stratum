@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>STRATUM — Virtual Strata Engine</title>
   <link rel="icon" type="image/x-icon" href="/assets/stratum.ico" />
-  <link rel="stylesheet" href="/styles.css?v=167" />
+  <link rel="stylesheet" href="/styles.css?v=170" />
 </head>
 <body class="mat-carbon">
   <!-- Milled Basalt Titanium Outer Monolith Chassis -->
@@ -328,6 +328,7 @@
               <button class="ribbon-btn ribbon-gold" id="forgeNewPackBtn" data-i18n="arch.ribbon.forge" data-i18n-title="forge.btn.open" title="Создать новую сборку">✨ Новая сборка</button>
               <button class="ribbon-btn ribbon-violet" id="archToolsBtn" data-i18n="arch.ribbon.tools" data-i18n-title="tools.btn.open" title="Утилиты для игры">🛠 Утилиты</button>
               <button class="ribbon-btn ribbon-cyan" id="archTweakStudioBtn" data-i18n="arch.ribbon.tweaks" data-i18n-title="tweak.btn.open" title="Настройки и оптимизация игры">🎛 Твики</button>
+              <button class="ribbon-btn ribbon-rose" id="archBodyStudioBtn" data-i18n="arch.ribbon.bodyStudio" data-i18n-title="bodyStudio.btn.tip" title="Подгонка тела и одежды под один пресет (BodySlide)">💃 Тело и одежда</button>
               <button class="ribbon-btn ribbon-emerald" id="archPatcherBtn" data-i18n="arch.ribbon.patcher" data-i18n-title="patcher.btn.open" title="Встроенный патчер конфликтов">🧩 Патчер</button>
               <button class="ribbon-btn" id="archAutoSortBtn" data-i18n="arch.ribbon.sort" data-i18n-title="smartsort.btn.open" title="Умная сортировка порядка загрузки">⇅ Сортировка</button>
               <button class="ribbon-btn ribbon-cyan" id="archStratumListBtn" data-i18n="arch.ribbon.slist" data-i18n-title="slist.btn.open" title="Экспорт / импорт .stratumlist">📦 .stratumlist</button>
@@ -414,6 +415,7 @@
                   <button class="hero-dock-btn hero-dock-gold" id="playerForgeNewBtn" data-i18n="arch.ribbon.forge">✨ Новая сборка</button>
                   <button class="hero-dock-btn hero-dock-violet" id="playerToolsBtn" data-i18n="arch.ribbon.tools">🛠 Утилиты</button>
                   <button class="hero-dock-btn hero-dock-cyan" id="playerTweakBtn" data-i18n="arch.ribbon.tweaks">🎛 Твики</button>
+                  <button class="hero-dock-btn hero-dock-rose" id="playerBodyStudioBtn" data-i18n="arch.ribbon.bodyStudio">💃 Тело и одежда</button>
                   <button class="hero-dock-btn" id="playerQuickDisplayBtn" data-i18n="display.btn.open">🖥 Экран и графика</button>
                   <button class="hero-dock-btn" id="playerQuickSavesBtn" data-i18n="saves.btn.open">💾 Сохранения</button>
                 </div>
@@ -2183,6 +2185,105 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
       </section>
     </div>
 
+    <!-- STRATUM BODY STUDIO MODAL (v1.7.0 — Native Human-Friendly BodySlide VFS Bridge) -->
+    <div class="modal-backdrop hidden" id="bodyStudioModal">
+      <div class="modal-panel bs-modal-panel">
+        <div class="modal-head bs-modal-head">
+          <div class="bs-title-block">
+            <h3 data-i18n="bodyStudio.title">💃 STRATUM Body Studio</h3>
+            <div class="bs-subtitle" data-i18n="bodyStudio.subtitle">Выбери тело и одежду — STRATUM сам подгонит всё через BodySlide в изолированный VFS-слой</div>
+          </div>
+          <div class="bs-head-actions">
+            <button class="action-btn ghost small" id="bsOpenGuiBtn" data-i18n="bodyStudio.btn.openGui" title="Открыть полное окно BodySlide внутри VFS">🖥 Открыть BodySlide</button>
+            <button class="action-btn ghost small" id="bsRefreshBtn" title="Пересканировать пресеты и одежду">↻</button>
+            <button class="action-btn ghost small bs-danger-btn hidden" id="bsClearBtn" data-i18n="bodyStudio.btn.clear">🗑 Сбросить слой</button>
+            <button class="modal-close" id="bsCloseBtn">✕</button>
+          </div>
+        </div>
+
+        <div class="bs-status-strip" id="bsStatusStrip">
+          <span class="bs-pill" id="bsExeBadge">Сканирование...</span>
+          <span class="bs-pill" id="bsSourcesBadge">—</span>
+          <span class="bs-pill bs-pill-out" id="bsOutputBadge">Слой VFS: пусто</span>
+        </div>
+
+        <div class="bs-advisory hidden" id="bsBodyGenBanner">
+          <div class="bs-advisory-text" id="bsBodyGenText"></div>
+          <button class="action-btn amber small" id="bsPickZeroedBtn" data-i18n="bodyStudio.btn.pickZeroed">★ Выбрать Zeroed Sliders</button>
+        </div>
+
+        <div class="bs-notice hidden" id="bsNoticeBox"></div>
+
+        <div class="bs-workspace" id="bsWorkspace">
+          <!-- Step 1: Presets -->
+          <section class="bs-pane">
+            <div class="bs-pane-head">
+              <div class="bs-step-title" data-i18n="bodyStudio.step1">1. Пресет фигуры</div>
+              <span class="bs-count-chip" id="bsPresetCount">0</span>
+            </div>
+            <div class="bs-controls-row">
+              <input type="text" class="bs-search" id="bsPresetSearch" data-i18n-placeholder="bodyStudio.searchPresets" placeholder="Поиск пресета..." autocomplete="off" />
+            </div>
+            <div class="bs-filter-pills" id="bsPresetFilters">
+              <button class="bs-chip active" data-bs-pfilter="all" data-i18n="bodyStudio.filter.all">Все</button>
+              <button class="bs-chip" data-bs-pfilter="zeroed">★ Zeroed</button>
+              <button class="bs-chip" data-bs-pfilter="CBBE">CBBE</button>
+              <button class="bs-chip" data-bs-pfilter="3BA / 3BBB">3BA / 3BBB</button>
+              <button class="bs-chip" data-bs-pfilter="BodyTalk / Male">BodyTalk</button>
+            </div>
+            <div class="bs-list" id="bsPresetList"></div>
+          </section>
+
+          <!-- Step 2: Outfits -->
+          <section class="bs-pane">
+            <div class="bs-pane-head">
+              <div class="bs-step-title" data-i18n="bodyStudio.step2">2. Тело и одежда для подгонки</div>
+              <span class="bs-count-chip" id="bsOutfitSelectedCount">0 / 0</span>
+            </div>
+            <div class="bs-controls-row">
+              <input type="text" class="bs-search" id="bsOutfitSearch" data-i18n-placeholder="bodyStudio.searchOutfits" placeholder="Поиск одежды или мода..." autocomplete="off" />
+              <select class="bs-select" id="bsGroupFilter">
+                <option value="" data-i18n="bodyStudio.allGroups">Все группы</option>
+              </select>
+            </div>
+            <div class="bs-quick-select-row">
+              <button class="bs-chip" id="bsSelectAllBtn" data-i18n="bodyStudio.btn.selectAll">✨ Выбрать все</button>
+              <button class="bs-chip" id="bsSelectBodyBtn" data-i18n="bodyStudio.btn.selectBody">💃 Только тело</button>
+              <button class="bs-chip" id="bsSelectNoneBtn" data-i18n="bodyStudio.btn.selectNone">✕ Снять выбор</button>
+            </div>
+            <div class="bs-list" id="bsOutfitList"></div>
+          </section>
+        </div>
+
+        <div class="bs-progress-wrap hidden" id="bsProgressWrap">
+          <div class="bs-progress-top">
+            <span id="bsProgressLabel">Сборка...</span>
+            <span id="bsProgressCounters">0 .nif • 0 .tri</span>
+          </div>
+          <div class="bs-progress-track">
+            <div class="bs-progress-fill" id="bsProgressFill" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div class="bs-footer">
+          <div class="bs-options">
+            <label class="bs-check-lbl">
+              <input type="checkbox" id="bsBuildMorphsChk" checked />
+              <span data-i18n="bodyStudio.opt.morphs">Создавать морфы .tri (LooksMenu / BodyGen)</span>
+            </label>
+            <label class="bs-check-lbl">
+              <input type="checkbox" id="bsCleanOutputChk" checked />
+              <span data-i18n="bodyStudio.opt.clean">Очистить прошлую сборку перед прогоном</span>
+            </label>
+          </div>
+          <div class="bs-footer-actions">
+            <button class="action-btn ghost small hidden" id="bsCancelBtn" data-i18n="bodyStudio.btn.cancel">✕ Стоп</button>
+            <button class="action-btn rose" id="bsBuildBtn" data-i18n="bodyStudio.btn.build">⚡ Собрать в слой VFS</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- FLOATING RAIL TOOLTIP & QUICK GAME PICKER POPOVER -->
     <div class="rail-tooltip hidden" id="railTooltip" role="tooltip"></div>
     <div class="game-picker-backdrop hidden" id="gamePickerBackdrop"></div>
@@ -2214,7 +2315,7 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/i18n.js?v=167"></script>
-  <script src="/app.js?v=167"></script>
+  <script src="/i18n.js?v=170"></script>
+  <script src="/app.js?v=170"></script>
 </body>
 </html>

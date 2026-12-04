@@ -8146,10 +8146,12 @@
     document.getElementById('btnToggleRightDrawer')?.addEventListener('click', toggleDrawer);
     document.getElementById('btnCollapseRightPanel')?.addEventListener('click', () => setRightDrawerCollapsed(true, false));
 
-    // 3. Home Hero Quick Dock buttons (Forge / Tools / Tweaks) + Custom Cover Upload
+    // 3. Home Hero Quick Dock buttons (Forge / Tools / Tweaks / Body Studio) + Custom Cover Upload
     document.getElementById('playerForgeNewBtn')?.addEventListener('click', () => openForgeModal());
     document.getElementById('playerToolsBtn')?.addEventListener('click', () => openToolsModal());
     document.getElementById('playerTweakBtn')?.addEventListener('click', () => openTweakModal());
+    document.getElementById('playerBodyStudioBtn')?.addEventListener('click', () => openBodyStudioModal());
+    document.getElementById('archBodyStudioBtn')?.addEventListener('click', () => openBodyStudioModal());
 
     const coverInp = document.getElementById('heroCoverInput');
     document.getElementById('btnHeroCoverUpload')?.addEventListener('click', () => { if (coverInp) coverInp.click(); });
@@ -8197,6 +8199,512 @@
     document.addEventListener('visibilitychange', syncHeroCanvasLoop);
   }
 
+  // ==================== V1.7.0 "BODY STUDIO" (NATIVE BODYSLIDE VFS BRIDGE) ====================
+  const bsState = {
+    data: null,
+    selectedPreset: '',
+    selectedPresetXml: '',
+    selectedOutfits: new Set(),
+    presetFilter: 'all',
+    presetQuery: '',
+    outfitQuery: '',
+    groupFilter: '',
+    pollTimer: null,
+    building: false,
+  };
+
+  function bsT(key, fallback) {
+    const v = t(key);
+    return (v && v !== key) ? v : fallback;
+  }
+
+  function formatBytesCompactBs(bytes) {
+    const n = Number(bytes || 0);
+    if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(0) + ' KB';
+    return n + ' B';
+  }
+
+  function updateBsBuildButton() {
+    const btn = document.getElementById('bsBuildBtn');
+    const cntChip = document.getElementById('bsOutfitSelectedCount');
+    const total = (bsState.data && Array.isArray(bsState.data.outfits)) ? bsState.data.outfits.length : 0;
+    const sel = bsState.selectedOutfits.size;
+    if (cntChip) cntChip.textContent = `${sel} / ${total}`;
+    if (!btn) return;
+    const base = bsT('bodyStudio.btn.build', '⚡ Собрать в слой VFS');
+    btn.textContent = sel > 0 ? `${base} (${sel})` : base;
+    const ready = !!(bsState.data && bsState.data.supported && bsState.data.bodySlideFound &&
+                     bsState.selectedPreset && sel > 0 && !bsState.building);
+    btn.disabled = !ready;
+  }
+
+  function renderBsPresets() {
+    const list = document.getElementById('bsPresetList');
+    const cnt = document.getElementById('bsPresetCount');
+    if (!list) return;
+    const all = (bsState.data && Array.isArray(bsState.data.presets)) ? bsState.data.presets : [];
+    const q = (bsState.presetQuery || '').trim().toLowerCase();
+    const flt = bsState.presetFilter || 'all';
+    const filtered = all.filter(p => {
+      if (flt === 'zeroed' && !p.isZeroed) return false;
+      if (flt !== 'all' && flt !== 'zeroed' && p.family !== flt) return false;
+      if (q && !(p.name || '').toLowerCase().includes(q) && !(p.modName || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (cnt) cnt.textContent = `${filtered.length}`;
+    if (!filtered.length) {
+      list.innerHTML = `<div class="loading-state">${escHtml(all.length ? 'Пресеты по фильтру не найдены' : 'Пресеты SliderPresets не найдены в активных модах')}</div>`;
+      return;
+    }
+    const lblBust  = escHtml(bsT('bodyStudio.stat.bust', 'Грудь'));
+    const lblWaist = escHtml(bsT('bodyStudio.stat.waist', 'Талия'));
+    const lblHips  = escHtml(bsT('bodyStudio.stat.hips', 'Бёдра'));
+    list.innerHTML = filtered.map(p => {
+      const sel = (bsState.selectedPreset === p.name) ? ' selected' : '';
+      const zeroBadge = p.isZeroed ? '<span class="bs-badge zeroed">★ Zeroed</span>' : '';
+      const famBadge = p.family ? `<span class="bs-badge">${escHtml(p.family)}</span>` : '';
+      return `<div class="bs-preset-card${sel}" data-bs-preset="${escHtml(p.name)}" data-bs-xml="${escHtml(p.xmlPath || '')}">
+        <div class="bs-preset-top">
+          <span class="bs-preset-name">${escHtml(p.name)}</span>
+          <div class="bs-preset-badges">${zeroBadge}${famBadge}</div>
+        </div>
+        <div class="bs-preset-mod">${escHtml(p.modName || '')}${p.baseSet ? ' • ' + escHtml(p.baseSet) : ''}</div>
+        <div class="bs-bars">
+          <div class="bs-bar-item">
+            <div class="bs-bar-lbl"><span>${lblBust}</span><span>${p.bust || 50}%</span></div>
+            <div class="bs-bar-track"><div class="bs-bar-fill bust" style="width:${p.bust || 50}%"></div></div>
+          </div>
+          <div class="bs-bar-item">
+            <div class="bs-bar-lbl"><span>${lblWaist}</span><span>${p.waist || 50}%</span></div>
+            <div class="bs-bar-track"><div class="bs-bar-fill waist" style="width:${p.waist || 50}%"></div></div>
+          </div>
+          <div class="bs-bar-item">
+            <div class="bs-bar-lbl"><span>${lblHips}</span><span>${p.hips || 50}%</span></div>
+            <div class="bs-bar-track"><div class="bs-bar-fill hips" style="width:${p.hips || 50}%"></div></div>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+    list.querySelectorAll('.bs-preset-card').forEach(el => {
+      el.onclick = () => {
+        bsState.selectedPreset = el.getAttribute('data-bs-preset') || '';
+        bsState.selectedPresetXml = el.getAttribute('data-bs-xml') || '';
+        renderBsPresets();
+        updateBsBuildButton();
+      };
+    });
+  }
+
+  function getFilteredBsOutfits() {
+    const all = (bsState.data && Array.isArray(bsState.data.outfits)) ? bsState.data.outfits : [];
+    const q = (bsState.outfitQuery || '').trim().toLowerCase();
+    const grp = bsState.groupFilter || '';
+    return all.filter(o => {
+      if (grp && !(Array.isArray(o.groups) && o.groups.includes(grp))) return false;
+      if (q && !(o.name || '').toLowerCase().includes(q) && !(o.modName || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  function renderBsOutfits() {
+    const list = document.getElementById('bsOutfitList');
+    if (!list) return;
+    const filtered = getFilteredBsOutfits();
+    if (!filtered.length) {
+      const hasAny = bsState.data && Array.isArray(bsState.data.outfits) && bsState.data.outfits.length > 0;
+      list.innerHTML = `<div class="loading-state">${escHtml(hasAny ? 'По фильтру ничего не найдено' : 'Сеты SliderSets (.osp) не найдены в активных модах')}</div>`;
+      updateBsBuildButton();
+      return;
+    }
+    const bodyTag = escHtml(bsT('bodyStudio.tag.body', 'ТЕЛО'));
+    list.innerHTML = filtered.map(o => {
+      const checked = bsState.selectedOutfits.has(o.name);
+      const bTag = o.isBody ? `<span class="bs-badge body-tag">${bodyTag}</span>` : '';
+      const subParts = [o.modName || ''];
+      if (o.outputFile) subParts.push(o.outputFile);
+      return `<label class="bs-outfit-row${checked ? ' checked' : ''}" data-bs-outfit="${escHtml(o.name)}">
+        <input type="checkbox" ${checked ? 'checked' : ''} />
+        <div class="bs-outfit-info">
+          <div class="bs-outfit-name">${bTag}<span>${escHtml(o.name)}</span></div>
+          <div class="bs-outfit-sub">${escHtml(subParts.filter(Boolean).join(' • '))}</div>
+        </div>
+      </label>`;
+    }).join('');
+    list.querySelectorAll('.bs-outfit-row').forEach(row => {
+      const cb = row.querySelector('input[type="checkbox"]');
+      const name = row.getAttribute('data-bs-outfit') || '';
+      if (!cb) return;
+      cb.onchange = () => {
+        if (cb.checked) bsState.selectedOutfits.add(name);
+        else bsState.selectedOutfits.delete(name);
+        row.classList.toggle('checked', cb.checked);
+        updateBsBuildButton();
+      };
+    });
+    updateBsBuildButton();
+  }
+
+  function renderBsInspection(d) {
+    bsState.data = d;
+    const exeBadge = document.getElementById('bsExeBadge');
+    const srcBadge = document.getElementById('bsSourcesBadge');
+    const outBadge = document.getElementById('bsOutputBadge');
+    const clearBtn = document.getElementById('bsClearBtn');
+    const openGuiBtn = document.getElementById('bsOpenGuiBtn');
+    const bgBanner = document.getElementById('bsBodyGenBanner');
+    const bgText = document.getElementById('bsBodyGenText');
+    const notice = document.getElementById('bsNoticeBox');
+    const ws = document.getElementById('bsWorkspace');
+
+    if (outBadge) {
+      const nNif = d.outputNifCount || 0;
+      const nTri = d.outputTriCount || 0;
+      if (nNif > 0 || nTri > 0) {
+        const sizeStr = formatBytesCompactBs(d.outputTotalBytes || 0);
+        outBadge.textContent = `Слой VFS: ${nNif} .nif / ${nTri} .tri (${sizeStr})${d.lastPreset ? ' • ' + d.lastPreset : ''}`;
+        outBadge.classList.add('active');
+      } else {
+        outBadge.textContent = 'Слой VFS: ещё не собран';
+        outBadge.classList.remove('active');
+      }
+    }
+    if (clearBtn) clearBtn.classList.toggle('hidden', !((d.outputNifCount || 0) > 0 || (d.outputTriCount || 0) > 0 || d.outputLayerMounted));
+    if (openGuiBtn) openGuiBtn.disabled = !(d.supported && d.bodySlideFound);
+
+    if (!d.supported) {
+      if (exeBadge) { exeBadge.textContent = `Движок: ${d.engineId || '?'}`; exeBadge.className = 'bs-pill warn'; }
+      if (srcBadge) srcBadge.textContent = 'BodySlide не используется';
+      if (bgBanner) bgBanner.classList.add('hidden');
+      if (ws) ws.classList.add('hidden');
+      if (notice) {
+        notice.classList.remove('hidden');
+        notice.innerHTML = `<div>${escHtml(bsT('bodyStudio.unsupported', 'BodySlide поддерживается на играх Creation / Gamebryo (Fallout 4, Skyrim SE/LE/VR, Fallout 3/NV, Oblivion, Starfield). Для текущего движка этот инструмент не требуется.'))}</div>`;
+      }
+      updateBsBuildButton();
+      return;
+    }
+
+    if (exeBadge) {
+      if (d.bodySlideFound) {
+        exeBadge.textContent = `✓ BodySlide подключён (${d.targetGameTag || d.engineId})`;
+        exeBadge.className = 'bs-pill ok';
+      } else {
+        exeBadge.textContent = '⚠ BodySlide.exe не найден в профиле';
+        exeBadge.className = 'bs-pill warn';
+      }
+    }
+    if (srcBadge) {
+      const pCount = (d.presets || []).length;
+      const oCount = (d.outfits || []).length;
+      srcBadge.textContent = `Источников: ${d.sourceLayerCount || 0} • Пресетов: ${pCount} • Одежды: ${oCount}`;
+    }
+
+    if (!d.bodySlideFound) {
+      if (ws) ws.classList.add('hidden');
+      if (bgBanner) bgBanner.classList.add('hidden');
+      if (notice) {
+        notice.classList.remove('hidden');
+        notice.innerHTML = `<div>${escHtml(bsT('bodyStudio.notFound', 'BodySlide и Outfit Studio ещё не найдены в этом профиле. Установи мод «BodySlide and Outfit Studio» в профиль или привяжи его через Tool Hub — STRATUM подхватит его автоматически!'))}</div>
+          <div><button class="action-btn violet small" id="bsGoToolHubBtn">🛠 Открыть Утилиты / Tool Hub</button></div>`;
+        const goBtn = document.getElementById('bsGoToolHubBtn');
+        if (goBtn) goBtn.onclick = () => { closeBodyStudioModal(); openToolsModal(); };
+      }
+      updateBsBuildButton();
+      return;
+    }
+
+    if (notice) notice.classList.add('hidden');
+    if (ws) ws.classList.remove('hidden');
+
+    if (bgBanner && bgText) {
+      if (d.bodyGenDetected) {
+        const modLbl = d.bodyGenModName || 'BodyGen';
+        bgText.innerHTML = `<strong>⚠ Обнаружен BodyGen / рандомайзер фигур (${escHtml(modLbl)}):</strong> чтобы в игре не «рвало» грудь и одежду от двойного морфинга, выбери базовый пресет <strong>Zeroed Sliders</strong> и оставь включёнными морфы <code>.tri</code>!`;
+        bgBanner.classList.remove('hidden');
+      } else {
+        bgBanner.classList.add('hidden');
+      }
+    }
+
+    // Populate group dropdown
+    const grpSel = document.getElementById('bsGroupFilter');
+    if (grpSel) {
+      const prev = bsState.groupFilter;
+      const allLbl = escHtml(bsT('bodyStudio.allGroups', 'Все группы'));
+      grpSel.innerHTML = `<option value="">${allLbl} (${(d.outfits || []).length})</option>` +
+        (d.groups || []).map(g => `<option value="${escHtml(g.name)}">${escHtml(g.name)} (${g.memberCount})</option>`).join('');
+      if (prev && (d.groups || []).some(g => g.name === prev)) grpSel.value = prev;
+      else bsState.groupFilter = '';
+    }
+
+    // Default selection: last preset or recommended Zeroed preset (if BodyGen) or first preset
+    const presets = d.presets || [];
+    if (!bsState.selectedPreset || !presets.some(p => p.name === bsState.selectedPreset)) {
+      let pick = null;
+      if (d.lastPreset) pick = presets.find(p => p.name === d.lastPreset);
+      if (!pick && d.bodyGenDetected && d.recommendedPreset) pick = presets.find(p => p.name === d.recommendedPreset);
+      if (!pick && presets.length) pick = presets[0];
+      bsState.selectedPreset = pick ? pick.name : '';
+      bsState.selectedPresetXml = pick ? (pick.xmlPath || '') : '';
+    }
+
+    // Default outfits: select all if nothing selected yet
+    const outfits = d.outfits || [];
+    if (bsState.selectedOutfits.size === 0 && outfits.length > 0) {
+      for (const o of outfits) bsState.selectedOutfits.add(o.name);
+    } else {
+      const valid = new Set(outfits.map(o => o.name));
+      for (const k of Array.from(bsState.selectedOutfits)) {
+        if (!valid.has(k)) bsState.selectedOutfits.delete(k);
+      }
+    }
+
+    renderBsPresets();
+    renderBsOutfits();
+    updateBsBuildButton();
+  }
+
+  async function inspectBodyStudio() {
+    if (!state.activeProfileId) return;
+    const exeBadge = document.getElementById('bsExeBadge');
+    if (exeBadge) { exeBadge.textContent = 'Сканирование пресетов и одежды...'; exeBadge.className = 'bs-pill'; }
+    try {
+      const d = await api('/api/bodystudio/inspect?profileId=' + encodeURIComponent(state.activeProfileId));
+      renderBsInspection(d);
+    } catch (e) {
+      showToast('Body Studio: ' + e.message);
+    }
+  }
+
+  function stopBsPolling() {
+    if (bsState.pollTimer) {
+      clearInterval(bsState.pollTimer);
+      bsState.pollTimer = null;
+    }
+  }
+
+  function pollBodyStudioStatus() {
+    stopBsPolling();
+    bsState.pollTimer = setInterval(async () => {
+      try {
+        const st = await api('/api/bodystudio/status');
+        const wrap = document.getElementById('bsProgressWrap');
+        const fill = document.getElementById('bsProgressFill');
+        const lbl = document.getElementById('bsProgressLabel');
+        const cnt = document.getElementById('bsProgressCounters');
+        const cancelBtn = document.getElementById('bsCancelBtn');
+        if (wrap) wrap.classList.remove('hidden');
+
+        const pct = st.batchTotal > 0 ? Math.min(100, Math.round((st.batchIndex / st.batchTotal) * 100)) : (st.done ? 100 : 12);
+        if (fill) fill.style.width = (st.done ? 100 : Math.max(8, pct)) + '%';
+        if (lbl) {
+          lbl.textContent = st.running
+            ? `Батч ${st.batchIndex || 1}/${st.batchTotal || '?'} • ${st.currentLabel || 'Сборка...'}`
+            : (st.buildOk ? `✓ Готово за ${((st.elapsedMs || 0) / 1000).toFixed(1)} с — слой BodySlide_Output подключён в VFS!`
+              : (st.cancelled ? 'Сборка остановлена' : `⚠ ${st.error || 'Ошибка сборки'}`));
+        }
+        if (cnt) cnt.textContent = `${st.nifCount || 0} .nif • ${st.triCount || 0} .tri`;
+
+        if (!st.running && st.done) {
+          stopBsPolling();
+          bsState.building = false;
+          if (cancelBtn) cancelBtn.classList.add('hidden');
+          updateBsBuildButton();
+          if (st.buildOk) {
+            showToast(`Body Studio: собрано ${st.nifCount} .nif и ${st.triCount} .tri в изолированный слой VFS!`);
+            await inspectBodyStudio();
+            await loadProfiles(state.activeProfileId);
+          } else if (st.cancelled) {
+            showToast('Body Studio: сборка отменена');
+          } else {
+            showToast('Body Studio: ' + (st.error || 'ошибка'));
+          }
+        }
+      } catch (_) {}
+    }, 550);
+  }
+
+  async function openBodyStudioModal() {
+    if (!state.activeProfileId) {
+      showToast('Сначала выбери профиль игры');
+      return;
+    }
+    const modal = document.getElementById('bodyStudioModal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    bsState.presetQuery = '';
+    bsState.outfitQuery = '';
+    bsState.presetFilter = 'all';
+    const ps = document.getElementById('bsPresetSearch');
+    const os = document.getElementById('bsOutfitSearch');
+    if (ps) ps.value = '';
+    if (os) os.value = '';
+    document.querySelectorAll('#bsPresetFilters .bs-chip').forEach(c => {
+      c.classList.toggle('active', c.getAttribute('data-bs-pfilter') === 'all');
+    });
+    await inspectBodyStudio();
+    try {
+      const st = await api('/api/bodystudio/status');
+      if (st.running) {
+        bsState.building = true;
+        document.getElementById('bsCancelBtn')?.classList.remove('hidden');
+        updateBsBuildButton();
+        pollBodyStudioStatus();
+      }
+    } catch (_) {}
+  }
+
+  function closeBodyStudioModal() {
+    stopBsPolling();
+    document.getElementById('bodyStudioModal')?.classList.add('hidden');
+  }
+
+  function wireBodyStudioModal() {
+    document.getElementById('bsCloseBtn')?.addEventListener('click', closeBodyStudioModal);
+    document.getElementById('bodyStudioModal')?.addEventListener('click', (e) => {
+      if (e.target && e.target.id === 'bodyStudioModal') closeBodyStudioModal();
+    });
+    document.getElementById('bsRefreshBtn')?.addEventListener('click', () => inspectBodyStudio());
+
+    document.getElementById('bsPresetSearch')?.addEventListener('input', (e) => {
+      bsState.presetQuery = e.target.value || '';
+      renderBsPresets();
+    });
+    document.querySelectorAll('#bsPresetFilters .bs-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        bsState.presetFilter = btn.getAttribute('data-bs-pfilter') || 'all';
+        document.querySelectorAll('#bsPresetFilters .bs-chip').forEach(c => c.classList.toggle('active', c === btn));
+        renderBsPresets();
+      });
+    });
+
+    document.getElementById('bsOutfitSearch')?.addEventListener('input', (e) => {
+      bsState.outfitQuery = e.target.value || '';
+      renderBsOutfits();
+    });
+    document.getElementById('bsGroupFilter')?.addEventListener('change', (e) => {
+      bsState.groupFilter = e.target.value || '';
+      renderBsOutfits();
+    });
+
+    document.getElementById('bsSelectAllBtn')?.addEventListener('click', () => {
+      for (const o of getFilteredBsOutfits()) bsState.selectedOutfits.add(o.name);
+      renderBsOutfits();
+    });
+    document.getElementById('bsSelectBodyBtn')?.addEventListener('click', () => {
+      bsState.selectedOutfits.clear();
+      const all = (bsState.data && Array.isArray(bsState.data.outfits)) ? bsState.data.outfits : [];
+      for (const o of all) if (o.isBody) bsState.selectedOutfits.add(o.name);
+      renderBsOutfits();
+    });
+    document.getElementById('bsSelectNoneBtn')?.addEventListener('click', () => {
+      for (const o of getFilteredBsOutfits()) bsState.selectedOutfits.delete(o.name);
+      renderBsOutfits();
+    });
+
+    document.getElementById('bsPickZeroedBtn')?.addEventListener('click', () => {
+      const presets = (bsState.data && Array.isArray(bsState.data.presets)) ? bsState.data.presets : [];
+      const z = presets.find(p => p.name === bsState.data.recommendedPreset) || presets.find(p => p.isZeroed);
+      if (z) {
+        bsState.selectedPreset = z.name;
+        bsState.selectedPresetXml = z.xmlPath || '';
+        const chk = document.getElementById('bsBuildMorphsChk');
+        if (chk) chk.checked = true;
+        renderBsPresets();
+        updateBsBuildButton();
+        showToast(`Выбран пресет «${z.name}» + морфы .tri`);
+      }
+    });
+
+    document.getElementById('bsBuildBtn')?.addEventListener('click', async () => {
+      if (!state.activeProfileId || !bsState.selectedPreset || bsState.selectedOutfits.size === 0 || bsState.building) return;
+      const buildMorphs = !!document.getElementById('bsBuildMorphsChk')?.checked;
+      const cleanOutput = !!document.getElementById('bsCleanOutputChk')?.checked;
+      bsState.building = true;
+      updateBsBuildButton();
+      document.getElementById('bsCancelBtn')?.classList.remove('hidden');
+      const wrap = document.getElementById('bsProgressWrap');
+      if (wrap) wrap.classList.remove('hidden');
+      const lbl = document.getElementById('bsProgressLabel');
+      if (lbl) lbl.textContent = `Запуск BodySlide для «${bsState.selectedPreset}» (${bsState.selectedOutfits.size} шт.)...`;
+      try {
+        const r = await api('/api/bodystudio/build', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            profileId: state.activeProfileId,
+            presetName: bsState.selectedPreset,
+            presetXmlPath: bsState.selectedPresetXml,
+            mode: 'outfits',
+            outfits: Array.from(bsState.selectedOutfits),
+            buildMorphs,
+            cleanOutput
+          })
+        });
+        if (r.ok) {
+          pollBodyStudioStatus();
+        } else {
+          bsState.building = false;
+          document.getElementById('bsCancelBtn')?.classList.add('hidden');
+          updateBsBuildButton();
+          showToast('Body Studio: ' + (r.error || 'не удалось запустить сборку'));
+        }
+      } catch (e) {
+        bsState.building = false;
+        document.getElementById('bsCancelBtn')?.classList.add('hidden');
+        updateBsBuildButton();
+        showToast('Body Studio: ' + e.message);
+      }
+    });
+
+    document.getElementById('bsCancelBtn')?.addEventListener('click', async () => {
+      try {
+        await api('/api/bodystudio/cancel', { method: 'POST' });
+        showToast('Остановка BodySlide...');
+      } catch (_) {}
+    });
+
+    document.getElementById('bsClearBtn')?.addEventListener('click', async () => {
+      if (!state.activeProfileId || bsState.building) return;
+      try {
+        const r = await api('/api/bodystudio/clear', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profileId: state.activeProfileId })
+        });
+        if (r.ok) {
+          showToast('Изолированный слой BodySlide_Output удалён — моды и игра не тронуты!');
+          await inspectBodyStudio();
+          await loadProfiles(state.activeProfileId);
+        } else {
+          showToast('Body Studio: ' + (r.error || 'ошибка очистки'));
+        }
+      } catch (e) {
+        showToast('Body Studio: ' + e.message);
+      }
+    });
+
+    document.getElementById('bsOpenGuiBtn')?.addEventListener('click', async () => {
+      if (!state.activeProfileId) return;
+      try {
+        const r = await api('/api/bodystudio/open-gui', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profileId: state.activeProfileId })
+        });
+        if (r.ok) {
+          showToast('BodySlide запущен внутри StratumVFS со всеми активными модами!');
+        } else {
+          showToast('Body Studio: ' + (r.error || 'не удалось открыть BodySlide'));
+        }
+      } catch (e) {
+        showToast('Body Studio: ' + e.message);
+      }
+    });
+  }
+
   // ---- BOOT SEQUENCE (Settings + i18n first, then profiles & live telemetry) ----
   async function boot() {
     try {
@@ -8207,6 +8715,7 @@
 
     await i18n.init(state.settings.language || 'ru', TOKEN);
     initTactileUi();
+    wireBodyStudioModal();
     syncSettingsUI();
     state.mode = (state.settings.defaultMode === 'architect') ? 'architect' : 'player';
     applyUxModeBodyClass();

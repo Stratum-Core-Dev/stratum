@@ -136,7 +136,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Tool Hub BodySlide Fix & Clean Asset Filter: fixes HTTP 500 on BodySlide & Outfit Studio (whose GitHub release contains source only with 0 binary assets) by automatically detecting and binding existing tool EXEs inside the active profile's mods/user_fork/tools folders in 5ms, returns human-readable errors instead of raw HTTP 500, and hardens Windows x64 asset filtering across all 24 Tool Hub tools."
+    changelogEn    = "STRATUM v$version ($Channel) — STRATUM Body Studio (Native Human-Friendly BodySlide VFS Bridge): visually pick body presets (with Bust/Waist/Hips indicators and automatic BodyGen/OBody Zeroed Sliders advisor) and outfits across all active VFS mods, batch-build .nif + .tri morphs silently inside StratumVFS into an isolated top VFS layer (mods_generated/BodySlide_Output) with 1-click rollback, plus 1-click working BodySlide GUI launch across all 9 Creation/Gamebryo titles."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'
