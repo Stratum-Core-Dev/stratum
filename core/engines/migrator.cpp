@@ -12,6 +12,7 @@
 #include <cctype>
 #include <set>
 #include <sstream>
+#include <unordered_set>
 
 using namespace stratum::pack;
 
@@ -410,6 +411,27 @@ Mo2InstanceInfo InspectMo2Instance(const std::wstring& mo2Dir, const std::wstrin
     std::wstring profsW = Utf8ToWide(info.profilesDir);
     std::wstring modsW  = Utf8ToWide(info.modsDir);
     std::string inferredEngineFromIni;
+    struct RawProfileScan {
+        Mo2ProfileSummary summary;
+        std::vector<std::string> enabledNames;
+        std::unordered_set<std::string> enabledSetLower;
+    };
+    std::vector<RawProfileScan> scannedProfiles;
+
+    // Derive clean human-friendly packTitle (if mo2Dir leaf is "MO2"/"ModOrganizer", use parent folder name!)
+    {
+        std::wstring leaf = BaseNameLocalW(cleanDir);
+        std::string leafLow = ToLowerA(WideToUtf8(leaf));
+        if (leafLow == "mo2" || leafLow == "modorganizer" || leafLow == "modorganizer2" || leafLow == "mod organizer 2") {
+            std::wstring par = ParentDirLocalW(cleanDir);
+            std::wstring parLeaf = BaseNameLocalW(par);
+            info.packTitle = !parLeaf.empty() ? WideToUtf8(parLeaf) : WideToUtf8(leaf);
+        } else {
+            info.packTitle = WideToUtf8(leaf);
+        }
+    }
+
+    std::string selLow = ToLowerA(TrimA(info.selectedProfile));
     WIN32_FIND_DATAW fd{};
     HANDLE h = FindFirstFileW((profsW + L"\\*").c_str(), &fd);
     if (h != INVALID_HANDLE_VALUE) {
@@ -421,11 +443,21 @@ Mo2InstanceInfo InspectMo2Instance(const std::wstring& mo2Dir, const std::wstrin
             if (!FileExistsW(ml)) continue;
 
             auto mods = ParseMo2Modlist(ml, modsW);
-            Mo2ProfileSummary ps;
+            RawProfileScan scan;
+            Mo2ProfileSummary& ps = scan.summary;
             ps.name = WideToUtf8(fd.cFileName);
+            ps.isSelected = (!selLow.empty() && ToLowerA(ps.name) == selLow);
             for (const auto& m : mods) {
-                if (m.enabled) ++ps.enabledMods;
-                else ++ps.disabledMods;
+                if (m.enabled) {
+                    ++ps.enabledMods;
+                    scan.enabledNames.push_back(m.name);
+                    scan.enabledSetLower.insert(ToLowerA(m.name));
+                    if (DirExistsW(modsW + L"\\" + Utf8ToWide(m.name) + L"\\root")) {
+                        ++ps.rootBuilderMods;
+                    }
+                } else {
+                    ++ps.disabledMods;
+                }
             }
             bool hasFo4Ini = FileExistsW(pDir + L"\\Fallout4.ini") || FileExistsW(pDir + L"\\Fallout4Custom.ini");
             bool hasSseIni = FileExistsW(pDir + L"\\skyrim.ini")   || FileExistsW(pDir + L"\\skyrimcustom.ini");
@@ -438,9 +470,64 @@ Mo2InstanceInfo InspectMo2Instance(const std::wstring& mo2Dir, const std::wstrin
             ps.hasPluginsTxt   = FileExistsW(pDir + L"\\plugins.txt");
             ps.hasLoadOrderTxt = FileExistsW(pDir + L"\\loadorder.txt");
             ps.hasInis         = hasFo4Ini || hasSseIni || hasSfIni;
-            info.profiles.push_back(std::move(ps));
+            scannedProfiles.push_back(std::move(scan));
         } while (FindNextFileW(h, &fd));
         FindClose(h);
+    }
+
+    // Compute human-friendly per-profile differentiator mods when 2+ profiles exist in the same MO2 pack!
+    if (scannedProfiles.size() >= 2) {
+        auto scoreNotableMod = [](const std::string& nm) -> int {
+            std::string low = ToLowerA(nm);
+            int score = 0;
+            if (low.find("ostim") != std::string::npos || low.find("sexlab") != std::string::npos ||
+                low.find("nsfw") != std::string::npos || low.find("18+") != std::string::npos ||
+                low.find("aaf") != std::string::npos) score += 100;
+            if (low.find("open cities") != std::string::npos || low.find("открыт") != std::string::npos ||
+                low.find("dyndolod") != std::string::npos) score += 80;
+            if (low.find("bodyslide") != std::string::npos || low.find("nemesis") != std::string::npos ||
+                low.find("pandora") != std::string::npos) score += 70;
+            if (low.find("enb") != std::string::npos || low.find("community shaders") != std::string::npos ||
+                low.find("dlss") != std::string::npos || low.find("fsr") != std::string::npos ||
+                low.find("performance") != std::string::npos || low.find("ultra") != std::string::npos) score += 60;
+            if (low.find("requiem") != std::string::npos || low.find("survival") != std::string::npos ||
+                low.find("hardcore") != std::string::npos || low.find("edge ui") != std::string::npos) score += 50;
+            return score;
+        };
+
+        for (size_t i = 0; i < scannedProfiles.size(); ++i) {
+            std::vector<std::pair<int, std::string>> diffs;
+            for (const auto& modName : scannedProfiles[i].enabledNames) {
+                std::string k = ToLowerA(modName);
+                bool missingElsewhere = false;
+                for (size_t j = 0; j < scannedProfiles.size(); ++j) {
+                    if (i == j) continue;
+                    if (scannedProfiles[j].enabledSetLower.find(k) == scannedProfiles[j].enabledSetLower.end()) {
+                        missingElsewhere = true;
+                        break;
+                    }
+                }
+                if (missingElsewhere) {
+                    diffs.emplace_back(scoreNotableMod(modName), modName);
+                }
+            }
+            scannedProfiles[i].summary.uniqueModCount = static_cast<uint32_t>(diffs.size());
+            std::stable_sort(diffs.begin(), diffs.end(), [](const auto& a, const auto& b) {
+                return a.first > b.first;
+            });
+            for (size_t k = 0; k < diffs.size() && k < 6; ++k) {
+                scannedProfiles[i].summary.uniqueMods.push_back(diffs[k].second);
+            }
+        }
+    }
+
+    // Sort profiles: selected_profile from ModOrganizer.ini first, then alphabetical
+    std::stable_sort(scannedProfiles.begin(), scannedProfiles.end(), [](const RawProfileScan& a, const RawProfileScan& b) {
+        if (a.summary.isSelected != b.summary.isSelected) return a.summary.isSelected > b.summary.isSelected;
+        return ToLowerA(a.summary.name) < ToLowerA(b.summary.name);
+    });
+    for (auto& sp : scannedProfiles) {
+        info.profiles.push_back(std::move(sp.summary));
     }
 
     info.engineId = hasIni ? MapMo2GameNameToEngineId(info.gameName, info.gameDir)
@@ -451,13 +538,73 @@ Mo2InstanceInfo InspectMo2Instance(const std::wstring& mo2Dir, const std::wstrin
         else info.gameName = "Fallout 4";
     }
 
-    // If gameDir wasn't set or moved, try auto-discovered / user-linked installDir for this engineId
-    if (info.gameDir.empty() || !DirExistsW(Utf8ToWide(info.gameDir))) {
-        auto detected = DiscoverAllGames(workspaceRoot);
-        for (const auto& g : detected) {
-            if (g.engineId == info.engineId && g.detected && !g.installDir.empty()) {
-                info.gameDir = WideToUtf8(g.installDir);
+    // Engine-agnostic bundled game resolution (Stock Game / MO2\.. / Game Root BEFORE falling back to global Steam!):
+    // Prevents bundled 1.6.640 / 1.5.97 / 1.10.163 packs (True AE, OmenRim, Nolvus, LoreRim, Wabbajack) from
+    // accidentally binding to a mismatched global Steam install when ModOrganizer.ini carries the author's path!
+    {
+        auto adapter = CreateAdapterById(info.engineId, workspaceRoot);
+        auto isValidGameDir = [&](const std::wstring& cand) -> bool {
+            if (cand.empty() || !DirExistsW(cand)) return false;
+            std::wstring exe, pref;
+            bool se = false;
+            return adapter && adapter->ValidateInstallDir(cand, exe, pref, se);
+        };
+
+        std::wstring parent1 = ParentDirLocalW(cleanDir);
+        std::wstring parent2 = ParentDirLocalW(parent1);
+        std::vector<std::wstring> localCandidates;
+        auto pushCand = [&](const std::wstring& c) {
+            if (!c.empty()) localCandidates.push_back(c);
+        };
+        pushCand(cleanDir + L"\\Stock Game");
+        pushCand(cleanDir + L"\\Game Root");
+        pushCand(cleanDir + L"\\game");
+        pushCand(parent1);
+        pushCand(parent1 + L"\\Stock Game");
+        pushCand(parent1 + L"\\Game Root");
+        pushCand(parent1 + L"\\game");
+        pushCand(parent2 + L"\\Stock Game");
+        // Also probe 1-level sibling directories inside cleanDir and parent1 (e.g. "Skyrim 1.6.640", "Fallout 4")
+        for (const std::wstring& probeParent : { cleanDir, parent1 }) {
+            if (probeParent.empty() || !DirExistsW(probeParent)) continue;
+            WIN32_FIND_DATAW gfd{};
+            HANDLE gh = FindFirstFileW((probeParent + L"\\*").c_str(), &gfd);
+            if (gh != INVALID_HANDLE_VALUE) {
+                do {
+                    if ((gfd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 || gfd.cFileName[0] == L'.') continue;
+                    std::wstring nm = gfd.cFileName;
+                    std::wstring low = ToLowerW(nm);
+                    if (low == L"mods" || low == L"profiles" || low == L"downloads" || low == L"overwrite" ||
+                        low == L"webcache" || low == L"plugins" || low == L"logs" || low == L"mo2") continue;
+                    pushCand(probeParent + L"\\" + nm);
+                } while (FindNextFileW(gh, &gfd));
+                FindClose(gh);
+            }
+        }
+
+        std::wstring localBundledGame;
+        for (const auto& c : localCandidates) {
+            if (isValidGameDir(c)) {
+                localBundledGame = c;
                 break;
+            }
+        }
+
+        std::wstring iniGameW = Utf8ToWide(info.gameDir);
+        if (!localBundledGame.empty()) {
+            // A bundled game copy physically lives inside/beside this MO2 pack — ALWAYS prefer it!
+            info.gameDir = WideToUtf8(localBundledGame);
+            info.gameDirSource = "local_bundle";
+        } else if (isValidGameDir(iniGameW)) {
+            info.gameDirSource = "mo2_ini";
+        } else {
+            auto detected = DiscoverAllGames(workspaceRoot);
+            for (const auto& g : detected) {
+                if (g.engineId == info.engineId && g.detected && !g.installDir.empty()) {
+                    info.gameDir = WideToUtf8(g.installDir);
+                    info.gameDirSource = "global_install";
+                    break;
+                }
             }
         }
     }
@@ -489,7 +636,8 @@ MigrationResult ImportMo2Profile(const std::wstring& mo2Dir,
                                  const std::string& mo2ProfileName,
                                  const std::wstring& workspaceRoot,
                                  const std::string& targetSlug,
-                                 bool copyOverwrite) {
+                                 bool copyOverwrite,
+                                 const std::string& displayNameOverride) {
     MigrationResult res;
     auto inst = InspectMo2Instance(mo2Dir, workspaceRoot);
     if (!inst.valid) {
@@ -518,6 +666,22 @@ MigrationResult ImportMo2Profile(const std::wstring& mo2Dir,
     std::wstring srcProfDir = Utf8ToWide(inst.profilesDir) + L"\\" + Utf8ToWide(chosenProf);
     auto parsedMods = ParseMo2Modlist(srcProfDir + L"\\modlist.txt", modsW);
 
+    // Compute clean human displayName (full UTF-8 / Cyrillic support!)
+    std::string finalDisplayName = TrimA(displayNameOverride);
+    if (finalDisplayName.empty()) {
+        std::string pLow = ToLowerA(chosenProf);
+        bool genericName = (pLow == "default" || pLow == "main" || pLow == "profile" || pLow == "standard");
+        if (genericName && !inst.packTitle.empty()) {
+            finalDisplayName = inst.packTitle + " — " + chosenProf;
+        } else if (!inst.packTitle.empty() && ToLowerA(chosenProf).find(ToLowerA(inst.packTitle)) == std::string::npos &&
+                   inst.profiles.size() >= 2 && chosenProf.size() < 24) {
+            finalDisplayName = inst.packTitle + " — " + chosenProf;
+        } else {
+            finalDisplayName = chosenProf;
+        }
+    }
+    for (char& c : finalDisplayName) if (c == '\r' || c == '\n') c = ' ';
+
     std::string slug = SanitizeSlug(targetSlug.empty() ? ("mo2_" + chosenProf) : targetSlug, "mo2_imported");
     std::wstring profilesRoot = ResolveProfilesRoot(workspaceRoot);
     std::wstring profRoot = profilesRoot + L"\\" + Utf8ToWide(slug);
@@ -530,17 +694,38 @@ MigrationResult ImportMo2Profile(const std::wstring& mo2Dir,
     EnsureDirectoriesW(profRoot + L"\\profile\\AppData");
     EnsureDirectoriesW(profRoot + L"\\snapshots");
 
-    // Generate clean base .stratum profile, then inject exact MO2 enabled + disabled layers!
+    // Detect MO2 Root Builder layers (`<mod>\root\`) for Game Root ephemeral zero-copy staging!
+    std::vector<std::wstring> rootBuilderDirs;
+    for (const auto& m : parsedMods) {
+        if (!m.enabled) continue;
+        std::wstring rb = modsW + L"\\" + Utf8ToWide(m.name) + L"\\root";
+        if (DirExistsW(rb)) rootBuilderDirs.push_back(rb);
+    }
+
+    // Generate clean base .stratum profile, then inject # display_name, Root Builder layers & MO2 Data layers!
     std::string baseStratum = adapter->BuildStratumProfile(slug, profRoot, gameDirW);
     std::string targetMount = adapter->ModsMountRelative();
     std::wstring modsVirt = targetMount.empty() ? gameDirW : (gameDirW + L"\\" + Utf8ToWide(targetMount));
     std::string targetVirtLow = ToLowerA(WideToUtf8(modsVirt));
+    std::string gameVirtLow   = ToLowerA(WideToUtf8(gameDirW));
 
     std::istringstream iss(baseStratum);
     std::ostringstream oss;
+    oss << "# display_name=" << finalDisplayName << "\n";
     std::string line;
     bool inTargetRoot = false;
-    bool emitted = false;
+    bool inGameRoot   = false;
+    bool emittedData  = false;
+    bool emittedRoot  = false;
+    auto emitRootBuilderLayers = [&]() {
+        if (rootBuilderDirs.empty() || emittedRoot) return;
+        oss << "# --- MO2 ROOT BUILDER LAYERS (Ephemeral Zero-Copy Game Root Staging) ---\n";
+        for (const auto& rb : rootBuilderDirs) {
+            oss << "layer=" << WideToUtf8(rb) << "\n";
+            ++res.rootBuilderLayers;
+        }
+        emittedRoot = true;
+    };
     auto emitMo2Layers = [&]() {
         oss << "# --- IMPORTED FROM MOD ORGANIZER 2 (" << chosenProf << ") — 100% READ-ONLY ZERO-COPY ---\n";
         for (const auto& m : parsedMods) {
@@ -553,13 +738,15 @@ MigrationResult ImportMo2Profile(const std::wstring& mo2Dir,
                 ++res.disabledMods;
             }
         }
-        emitted = true;
+        emittedData = true;
     };
 
     while (std::getline(iss, line)) {
         std::string t = TrimA(line);
         if (t == "[root]") {
-            if (inTargetRoot && !emitted) emitMo2Layers();
+            if (inGameRoot && !emittedRoot) emitRootBuilderLayers();
+            if (inTargetRoot && !emittedData) emitMo2Layers();
+            inGameRoot = false;
             inTargetRoot = false;
             oss << line << "\n";
             continue;
@@ -567,10 +754,14 @@ MigrationResult ImportMo2Profile(const std::wstring& mo2Dir,
         if (t.rfind("virtual=", 0) == 0) {
             std::string vLow = ToLowerA(TrimA(t.substr(8)));
             inTargetRoot = (vLow == targetVirtLow);
+            inGameRoot   = (!targetMount.empty() && vLow == gameVirtLow);
         }
         oss << line << "\n";
     }
-    if (inTargetRoot && !emitted) emitMo2Layers();
+    if (inGameRoot && !emittedRoot) emitRootBuilderLayers();
+    if (inTargetRoot && !emittedData) emitMo2Layers();
+
+    res.displayName = finalDisplayName;
 
     std::wstring outPath = profilesRoot + L"\\" + Utf8ToWide(slug) + L".stratum";
     if (!WriteUtf8File(outPath, oss.str())) {

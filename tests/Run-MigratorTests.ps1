@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $root    = Split-Path -Parent $PSScriptRoot
@@ -16,7 +16,7 @@ function Assert-Check($id, $cond, $msg) {
 }
 
 function Cleanup-Mig {
-    foreach ($s in @('mig_mo2_e2e', 'mig_vortex_e2e')) {
+    foreach ($s in @('mig_mo2_e2e', 'mig_vortex_e2e', 'mig_trueae_e2e')) {
         Remove-Item "$root\profiles\$s.stratum" -Force -ErrorAction SilentlyContinue
         Remove-Item "$root\profiles\$s.stratum.vfs.log" -Force -ErrorAction SilentlyContinue
         Remove-Item "$root\profiles\$s" -Recurse -Force -ErrorAction SilentlyContinue
@@ -125,6 +125,47 @@ try {
     } else {
         Assert-Check 'G5' $true ("Skipped optional real MO2 smoke (path not present)")
     }
+
+    # G6..G8: v1.7.2 Multi-Profile MO2 Migrator Pro (Bundled MO2\.. Stock Game, Cyrillic profiles, Diffs & Root Builder)
+    $packRoot = "$sandbox\TrueAE_Pack"
+    $packMo2  = "$packRoot\MO2"
+    $profBase = 'Обычный'
+    $prof18   = 'С OStim 18+'
+    foreach ($d in @(
+        "$packRoot\Data",
+        "$packMo2\mods\Base_Core",
+        "$packMo2\mods\OStim Standalone",
+        "$packMo2\mods\Bodyslide Output OSTIM",
+        "$packMo2\mods\DLSS_RootMod\root",
+        "$packMo2\profiles\$profBase",
+        "$packMo2\profiles\$prof18"
+    )) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+    'stub_1_6_640' | Set-Content "$packRoot\SkyrimSE.exe"
+    'stub_dll'     | Set-Content "$packMo2\mods\DLSS_RootMod\root\d3dx9_42.dll"
+    $iniPack = @"
+[General]
+gameName=Skyrim Special Edition
+gamePath=@ByteArray(Z:\\AuthorPC\\MissingSkyrim)
+selected_profile=@ByteArray($prof18)
+
+[Settings]
+base_directory=%BASE_DIR%
+mod_directory=%BASE_DIR%/mods
+profiles_directory=%BASE_DIR%/profiles
+"@
+    [System.IO.File]::WriteAllText("$packMo2\ModOrganizer.ini", $iniPack, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText("$packMo2\profiles\$profBase\modlist.txt", "+Base_Core`n-OStim Standalone`n-Bodyslide Output OSTIM`n-DLSS_RootMod`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText("$packMo2\profiles\$prof18\modlist.txt", "+DLSS_RootMod`n+Bodyslide Output OSTIM`n+OStim Standalone`n+Base_Core`n", [System.Text.UTF8Encoding]::new($false))
+
+    $insp2 = Api-Post '/api/migrate/inspect-mo2' @{ mo2Dir = $packMo2 }
+    Assert-Check 'G6' ($insp2.ok -and $insp2.gameDirSource -eq 'local_bundle' -and ($insp2.gameDir -eq $packRoot) -and $insp2.packTitle -eq 'TrueAE_Pack') ("Bundled Stock Game (MO2\..) prioritized over stale author gamePath (source=$($insp2.gameDirSource), title=$($insp2.packTitle))")
+
+    $pFirst = $insp2.profiles[0]
+    Assert-Check 'G7' ($insp2.profiles.Count -eq 2 -and $pFirst.name -eq $prof18 -and $pFirst.isSelected -and $pFirst.rootBuilderMods -eq 1 -and $pFirst.uniqueModCount -eq 3 -and ($pFirst.uniqueMods -contains 'OStim Standalone')) ("Multi-profile diff & active highlight: '$($pFirst.name)' sorted first, rootBuilder=1, diffs=+3 (OStim Standalone)")
+
+    $imp2 = Api-Post '/api/migrate/import-mo2' @{ mo2Dir = $packMo2; mo2ProfileName = $prof18; targetProfileName = 'mig_trueae_e2e'; copyOverwrite = $false }
+    $stratum2 = if (Test-Path "$root\profiles\mig_trueae_e2e.stratum") { Get-Content "$root\profiles\mig_trueae_e2e.stratum" -Raw -Encoding UTF8 } else { '' }
+    Assert-Check 'G8' ($imp2.ok -and $imp2.rootBuilderLayers -eq 1 -and ($imp2.displayName -match 'OStim 18\+') -and ($stratum2 -match '# display_name=.*OStim 18\+') -and ($stratum2 -match 'DLSS_RootMod\\root')) ("Cyrillic # display_name preserved & MO2 Root Builder (root\) auto-mounted into Game Root staging!")
 
 } finally {
     if ($uiProc -and !$uiProc.HasExited) { Stop-Process -Id $uiProc.Id -Force -ErrorAction SilentlyContinue }

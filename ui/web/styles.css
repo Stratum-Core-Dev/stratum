@@ -4817,3 +4817,54 @@ body.right-collapsed .right-col {
   align-items: center;
   gap: 8px;
 }
+
+
+/* ==================== V1.7.2 "MIGRATOR PRO" (MULTI-PROFILE MO2 DRAWER) ==================== */
+.mig-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.migrate-prof-row.selected {
+  border-color: rgba(251, 191, 36, 0.50) !important;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.10), rgba(15, 23, 42, 0.72)) !important;
+}
+.mig-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(30, 41, 59, 0.8);
+  color: #cbd5e1;
+}
+.mig-badge.local {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+.mig-badge.ini {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.14);
+  color: #7dd3fc;
+}
+.mig-badge.active-mo2 {
+  border-color: rgba(251, 191, 36, 0.58);
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+.mig-badge.rb {
+  border-color: rgba(192, 132, 252, 0.52);
+  background: rgba(168, 85, 247, 0.16);
+  color: #e9d5ff;
+}
+.mig-diff-line {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #f9a8d4;
+  line-height: 1.38;
+}
+.mig-diff-line.base {
+  color: #94a3b8;
+}

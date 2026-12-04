@@ -5153,7 +5153,136 @@
   document.getElementById('btnRescanEngines').onclick  = () => loadEngines(true);
   document.getElementById('btnOpenCatalogDir').onclick = () => openFolderTarget('engines').catch(() => {});
 
-  // ---- 1-CLICK MO2 & VORTEX ZERO-COPY MIGRATOR ----
+  // ---- 1-CLICK MO2 & VORTEX ZERO-COPY MIGRATOR (v1.7.2 MIGRATOR PRO) ----
+  function makeMo2SafeSlug(profName, idx = 0) {
+    const clean = (profName || '').replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 26);
+    const tail = (Date.now() + idx).toString().slice(-4);
+    return clean ? `mo2_${clean}_${tail}` : `mo2_profile_${tail}`;
+  }
+
+  function renderMo2InspectDrawer(info) {
+    const box = document.getElementById('migrateDrawer');
+    if (!box) return;
+    const srcBadge = info.gameDirSource === 'local_bundle'
+      ? '<span class="mig-badge local">✓ Встроенная игра (Stock Game)</span>'
+      : (info.gameDirSource === 'mo2_ini'
+        ? '<span class="mig-badge ini">✓ Из ModOrganizer.ini</span>'
+        : '<span class="mig-badge global">↗ Общая установка игры</span>');
+    const titleStr = info.packTitle ? `${info.packTitle} (${info.gameName || info.engineId})` : (info.gameName || info.engineId);
+    const importAllHtml = info.profiles.length >= 2
+      ? `<button class="action-btn cyan small" id="btnImportAllMo2">⚡ Импортировать все (${info.profiles.length})</button>`
+      : '';
+
+    box.innerHTML = `
+      <div class="mig-head">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong style="color:#e9d5ff">📥 Mod Organizer 2 — ${escHtml(titleStr)}</strong>
+            ${srcBadge}
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);font-family:Consolas,monospace;margin-top:2px">${escHtml(info.mo2Dir)} • ${escHtml(t('migrate.readonlyNote'))}</div>
+          ${info.gameDir ? `<div style="font-size:11px;color:#93c5fd;font-family:Consolas,monospace">🎮 ${escHtml(info.gameDir)}</div>` : ''}
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+          ${importAllHtml}
+          <button class="drawer-close" id="btnCloseMigrateDrawer">✕</button>
+        </div>
+      </div>
+      <div id="migrateProfList" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
+    `;
+    const list = box.querySelector('#migrateProfList');
+
+    const doImportSingle = async (pr, idx = 0, switchAfter = true) => {
+      const slug = makeMo2SafeSlug(pr.name, idx);
+      const r = await api('/api/migrate/import-mo2', {
+        method: 'POST',
+        body: JSON.stringify({ mo2Dir: info.mo2Dir, mo2ProfileName: pr.name, targetProfileName: slug, copyOverwrite: true })
+      });
+      if (r.ok && r.profileId && switchAfter) {
+        box.classList.add('hidden');
+        const extraRb = r.rootBuilderLayers > 0 ? ` • Root Builder: ${r.rootBuilderLayers}` : '';
+        showToast(t('migrate.toast.imported', { mods: r.enabledMods, name: r.displayName || pr.name }) + extraRb);
+        await loadProfiles();
+        state.activeProfileId = r.profileId;
+        renderProfileTabs();
+        await loadLayers(true);
+        switchView('architect');
+      }
+      return r;
+    };
+
+    info.profiles.forEach((pr, idx) => {
+      const row = document.createElement('div');
+      row.className = 'migrate-prof-row' + (pr.isSelected ? ' selected' : '');
+      const selPill = pr.isSelected ? '<span class="mig-badge active-mo2">★ Активный в MO2</span>' : '';
+      const rbPill = (pr.rootBuilderMods > 0) ? `<span class="mig-badge rb">Root Builder: ${pr.rootBuilderMods}</span>` : '';
+      let diffHtml = '';
+      if (info.profiles.length >= 2 && pr.uniqueModCount > 0 && Array.isArray(pr.uniqueMods) && pr.uniqueMods.length) {
+        const preview = pr.uniqueMods.slice(0, 5).map(m => escHtml(m)).join(', ');
+        const more = pr.uniqueModCount > 5 ? ` + ещё ${pr.uniqueModCount - 5}` : '';
+        diffHtml = `<div class="mig-diff-line">✨ Отличия (+${pr.uniqueModCount}): ${preview}${more}</div>`;
+      } else if (info.profiles.length >= 2 && pr.uniqueModCount === 0) {
+        diffHtml = `<div class="mig-diff-line base">Базовый набор модов сборки</div>`;
+      }
+
+      row.innerHTML = `
+        <div style="min-width:0;flex:1">
+          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+            <strong style="color:#f8fafc">${escHtml(pr.name)}</strong>
+            ${selPill}${rbPill}
+          </div>
+          <div style="font-size:11px;color:var(--text-dim);margin-top:2px">+${pr.enabledMods} active / -${pr.disabledMods} disabled ${pr.hasPluginsTxt ? '• plugins.txt ✓' : ''} ${pr.hasInis ? '• INI ✓' : ''}</div>
+          ${diffHtml}
+        </div>
+        <button class="action-btn emerald small">${escHtml(t('migrate.btn.importZeroCopy'))}</button>
+      `;
+      row.querySelector('button').onclick = async (ev) => {
+        const btn = ev.currentTarget;
+        btn.disabled = true;
+        try {
+          const r = await doImportSingle(pr, idx, true);
+          if (!r.ok) showToast(t('migrate.toast.fail') + (r.error ? ` (${r.error})` : ''));
+        } finally {
+          btn.disabled = false;
+        }
+      };
+      list.appendChild(row);
+    });
+
+    const btnAll = box.querySelector('#btnImportAllMo2');
+    if (btnAll) {
+      btnAll.onclick = async () => {
+        btnAll.disabled = true;
+        let lastOkId = '';
+        let okCount = 0;
+        for (let i = 0; i < info.profiles.length; i++) {
+          btnAll.textContent = `Импорт ${i + 1}/${info.profiles.length}...`;
+          const r = await doImportSingle(info.profiles[i], i, false);
+          if (r.ok && r.profileId) {
+            okCount++;
+            if (!lastOkId || info.profiles[i].isSelected) lastOkId = r.profileId;
+          }
+        }
+        box.classList.add('hidden');
+        if (okCount > 0) {
+          showToast(`Импортировано профилей MO2: ${okCount}/${info.profiles.length} (Zero-Copy, 0 лишних ГБ)!`);
+          await loadProfiles();
+          if (lastOkId) {
+            state.activeProfileId = lastOkId;
+            renderProfileTabs();
+            await loadLayers(true);
+            switchView('architect');
+          }
+        } else {
+          showToast(t('migrate.toast.fail'));
+        }
+      };
+    }
+
+    box.querySelector('#btnCloseMigrateDrawer').onclick = () => box.classList.add('hidden');
+    box.classList.remove('hidden');
+  }
+
   document.getElementById('btnImportMo2').onclick = async () => {
     try {
       const picked = await api('/api/fork/browse', { method: 'POST' });
@@ -5162,54 +5291,11 @@
         method: 'POST',
         body: JSON.stringify({ mo2Dir: picked.path })
       });
-      const box = document.getElementById('migrateDrawer');
       if (!info.ok || !info.profiles || !info.profiles.length) {
         showToast(t('migrate.toast.noMo2'));
         return;
       }
-      box.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <div>
-            <strong style="color:#e9d5ff">📥 Mod Organizer 2 — ${info.gameName || info.engineId}</strong>
-            <div style="font-size:11px;color:var(--text-muted);font-family:Consolas,monospace">${info.mo2Dir} • ${t('migrate.readonlyNote')}</div>
-          </div>
-          <button class="drawer-close" id="btnCloseMigrateDrawer">✕</button>
-        </div>
-        <div id="migrateProfList" style="display:flex;flex-direction:column;gap:6px"></div>
-      `;
-      const list = box.querySelector('#migrateProfList');
-      info.profiles.forEach(pr => {
-        const row = document.createElement('div');
-        row.className = 'migrate-prof-row';
-        row.innerHTML = `
-          <div>
-            <strong style="color:#f1f5f9">${pr.name}</strong>
-            <div style="font-size:11px;color:var(--text-dim)">+${pr.enabledMods} active / -${pr.disabledMods} disabled ${pr.hasPluginsTxt ? '• plugins.txt ✓' : ''} ${pr.hasInis ? '• INI ✓' : ''}</div>
-          </div>
-          <button class="action-btn emerald small">${t('migrate.btn.importZeroCopy')}</button>
-        `;
-        row.querySelector('button').onclick = async () => {
-          const slug = `mo2_${pr.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28)}_${Date.now().toString().slice(-3)}`;
-          const r = await api('/api/migrate/import-mo2', {
-            method: 'POST',
-            body: JSON.stringify({ mo2Dir: info.mo2Dir, mo2ProfileName: pr.name, targetProfileName: slug, copyOverwrite: true })
-          });
-          if (r.ok && r.profileId) {
-            box.classList.add('hidden');
-            showToast(t('migrate.toast.imported', { mods: r.enabledMods, name: pr.name }));
-            await loadProfiles();
-            state.activeProfileId = r.profileId;
-            renderProfileTabs();
-            await loadLayers(true);
-            switchView('architect');
-          } else {
-            showToast(t('migrate.toast.fail'));
-          }
-        };
-        list.appendChild(row);
-      });
-      box.querySelector('#btnCloseMigrateDrawer').onclick = () => box.classList.add('hidden');
-      box.classList.remove('hidden');
+      renderMo2InspectDrawer(info);
     } catch (_) {
       showToast(t('migrate.toast.noMo2'));
     }

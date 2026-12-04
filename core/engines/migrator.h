@@ -12,14 +12,20 @@ struct Mo2ProfileSummary {
     bool hasPluginsTxt = false;
     bool hasLoadOrderTxt = false;
     bool hasInis = false;
+    bool isSelected = false;
+    uint32_t rootBuilderMods = 0;
+    uint32_t uniqueModCount = 0;
+    std::vector<std::string> uniqueMods; // Top notable enabled mods that differ from other profiles
 };
 
 struct Mo2InstanceInfo {
     bool valid = false;
     std::string mo2Dir;
+    std::string packTitle;
     std::string gameName;
     std::string engineId;
     std::string gameDir;
+    std::string gameDirSource; // "local_bundle", "mo2_ini", "global_install"
     std::string modsDir;
     std::string profilesDir;
     std::string overwriteDir;
@@ -31,10 +37,12 @@ struct Mo2InstanceInfo {
 struct MigrationResult {
     bool ok = false;
     std::string profileId;
+    std::string displayName;
     std::string profilePath;
     std::string engineId;
     uint32_t enabledMods = 0;
     uint32_t disabledMods = 0;
+    uint32_t rootBuilderLayers = 0;
     bool copiedPlugins = false;
     bool copiedLoadOrder = false;
     uint32_t copiedIniCount = 0;
@@ -53,7 +61,8 @@ MigrationResult ImportMo2Profile(const std::wstring& mo2Dir,
                                  const std::string& mo2ProfileName,
                                  const std::wstring& workspaceRoot,
                                  const std::string& targetSlug,
-                                 bool copyOverwrite = true);
+                                 bool copyOverwrite = true,
+                                 const std::string& displayNameOverride = "");
 
 // Import a Vortex staging folder into an isolated STRATUM profile (zero-copy read-only layer mounting!)
 MigrationResult ImportVortexStaging(const std::wstring& stagingDir,

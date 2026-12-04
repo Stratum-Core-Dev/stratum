@@ -136,7 +136,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Body Studio Modal Overlay Hotfix: fixes #bodyStudioModal CSS positioning (position: fixed; inset: 0; z-index: 2600; backdrop blur) so clicking Body Studio cleanly centers the dialog over the workspace instead of collapsing the mod list."
+    changelogEn    = "STRATUM v$version ($Channel) — Multi-Profile MO2 Migrator Pro: prioritizes bundled Stock Game / MO2-parent game copies over global Steam installs (protecting pinned 1.6.640 / 1.5.97 / 1.10.163 modpacks from mismatched author paths), highlights the active MO2 profile with automatic per-profile mod diffs and 1-click Import All Zero-Copy, preserves Cyrillic/UTF-8 display names, and auto-mounts MO2 Root Builder (root/) layers into Game Root staging."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

@@ -8557,9 +8557,11 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         JsonValue::Object resp;
         resp["ok"]              = info.valid;
         resp["mo2Dir"]          = info.mo2Dir;
+        resp["packTitle"]       = info.packTitle;
         resp["gameName"]        = info.gameName;
         resp["engineId"]        = info.engineId;
         resp["gameDir"]         = info.gameDir;
+        resp["gameDirSource"]   = info.gameDirSource;
         resp["modsDir"]         = info.modsDir;
         resp["selectedProfile"] = info.selectedProfile;
         resp["error"]           = info.error;
@@ -8572,6 +8574,12 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             po["hasPluginsTxt"]   = p.hasPluginsTxt;
             po["hasLoadOrderTxt"] = p.hasLoadOrderTxt;
             po["hasInis"]         = p.hasInis;
+            po["isSelected"]      = p.isSelected;
+            po["rootBuilderMods"] = static_cast<uint64_t>(p.rootBuilderMods);
+            po["uniqueModCount"]  = static_cast<uint64_t>(p.uniqueModCount);
+            JsonValue::Array uarr;
+            for (const auto& um : p.uniqueMods) uarr.push_back(um);
+            po["uniqueMods"]      = std::move(uarr);
             parr.push_back(std::move(po));
         }
         resp["profiles"] = std::move(parr);
@@ -8590,16 +8598,19 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string mo2Dir    = jb.get("mo2Dir")            ? jb.get("mo2Dir")->asString()            : "";
         std::string mo2Prof   = jb.get("mo2ProfileName")    ? jb.get("mo2ProfileName")->asString()    : "";
         std::string targetNm  = jb.get("targetProfileName") ? jb.get("targetProfileName")->asString() : "";
+        std::string dispNm    = jb.get("displayName")       ? jb.get("displayName")->asString()       : "";
         bool copyOw           = !jb.get("copyOverwrite") || jb.get("copyOverwrite")->asBool();
 
-        auto r = stratum::engines::ImportMo2Profile(Utf8ToWide(mo2Dir), mo2Prof, workspaceRoot_, targetNm, copyOw);
+        auto r = stratum::engines::ImportMo2Profile(Utf8ToWide(mo2Dir), mo2Prof, workspaceRoot_, targetNm, copyOw, dispNm);
         JsonValue::Object resp;
         resp["ok"]                   = r.ok;
         resp["profileId"]            = r.profileId;
+        resp["displayName"]          = r.displayName;
         resp["profilePath"]          = r.profilePath;
         resp["engineId"]             = r.engineId;
         resp["enabledMods"]          = static_cast<uint64_t>(r.enabledMods);
         resp["disabledMods"]         = static_cast<uint64_t>(r.disabledMods);
+        resp["rootBuilderLayers"]    = static_cast<uint64_t>(r.rootBuilderLayers);
         resp["copiedPlugins"]        = r.copiedPlugins;
         resp["copiedLoadOrder"]      = r.copiedLoadOrder;
         resp["copiedIniCount"]       = static_cast<uint64_t>(r.copiedIniCount);
