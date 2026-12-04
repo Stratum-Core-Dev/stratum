@@ -63,7 +63,7 @@ $reqHtml = @(
     'id="gmSearchInput"', 'id="btnGmSearchManual"', 'id="btnGmAutoScan"',
     'id="btnGmStopScan"', 'id="btnGmLoginSite"',
     'id="btnGmOpenDir"', 'id="btnGmOpenBrowser"', 'id="btnGmApplyPending"',
-    'id="gmMatchesList"', 'styles.css?v=163', 'app.js?v=163'
+    'id="gmMatchesList"', 'styles.css?v=164', 'app.js?v=164'
 )
 $missHtml = $reqHtml | Where-Object { $html.IndexOf($_) -lt 0 }
 Assert-T161 ($missHtml.Count -eq 0) "T2a: All v1.6.1 Batch Direct & Gamer-Mods DOM elements present in index.html (missing=$($missHtml -join ','))"

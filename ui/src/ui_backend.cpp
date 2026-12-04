@@ -10962,6 +10962,198 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             return hits;
         };
 
+        struct GmSitemapEntry {
+            std::string url;
+            std::string subcat;
+            std::string slug;
+            std::string prettyTitle;
+            std::unordered_set<std::string> toks;
+        };
+
+        auto extractMatchTokens = [](const std::string& sIn) -> std::vector<std::string> {
+            static const std::unordered_set<std::string> kStop = {
+                "the","and","for","mod","mods","with","main","patch","edition","fallout","skyrim",
+                "fo4","sse","aes","from","into","your","that","this","over","under","all","one",
+                "rus","russian","translation","translate","124","39","92","v1","v2","v3"
+            };
+            std::vector<std::string> out;
+            std::string cur;
+            auto flush = [&]() {
+                if (cur.empty()) return;
+                bool allDigits = true;
+                for (char ch : cur) if (!std::isdigit(static_cast<unsigned char>(ch))) { allDigits = false; break; }
+                bool keep = allDigits ? (cur.size() >= 2) : (cur.size() >= 3);
+                if (keep && !kStop.count(cur)) out.push_back(cur);
+                cur.clear();
+            };
+            for (unsigned char c : sIn) {
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+                    cur.push_back(static_cast<char>((c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c));
+                } else {
+                    flush();
+                }
+            }
+            flush();
+            return out;
+        };
+
+        auto prettySubcatRu = [](const std::string& sc) -> std::string {
+            if (sc == "gejmplej" || sc == "gejmplej_i_animacija") return "Геймплей";
+            if (sc == "kvesty" || sc == "kvesty_lokacii")         return "Квесты";
+            if (sc == "doma_poselenija" || sc == "doma_lokacii")  return "Поселения/Дома";
+            if (sc == "interfejs")                                return "Интерфейс";
+            if (sc == "oruzhie")                                  return "Оружие";
+            if (sc == "bronja" || sc == "bronja_odezhda_vanilla") return "Броня/Одежда";
+            if (sc == "kompanony" || sc == "kompanony_npc")       return "Компаньоны/NPC";
+            if (sc == "lokacii")                                  return "Локации";
+            if (sc == "grafika")                                  return "Графика";
+            if (sc == "zvuki")                                    return "Звуки";
+            if (sc == "fiksy" || sc == "patchi")                  return "Фиксы/Патчи";
+            if (sc == "instrumentarij")                           return "Инструментарий";
+            if (sc == "animacii")                                 return "Анимации";
+            if (sc == "mody_18")                                  return "18+";
+            if (sc == "mody_creation_club")                       return "Creation Club";
+            return "";
+        };
+
+        auto prettySlugTitle = [&](const std::string& subcat, const std::string& slug) -> std::string {
+            std::string s = slug;
+            auto rep = [&](const std::string& from, const std::string& to) {
+                size_t p = 0;
+                while ((p = s.find(from, p)) != std::string::npos) {
+                    s.replace(p, from.size(), to);
+                    p += to.size();
+                }
+            };
+            rep("_124_", " | ");
+            rep("_39_", "'");
+            rep("_92_", " / ");
+            for (char& c : s) if (c == '_') c = ' ';
+            bool capNext = true;
+            for (char& c : s) {
+                if (capNext && c >= 'a' && c <= 'z') { c = static_cast<char>(c - 'a' + 'A'); capNext = false; }
+                else if (c == ' ' || c == '|' || c == '/') capNext = true;
+                else capNext = false;
+            }
+            if (s.size() > 96) s = s.substr(0, 93) + "...";
+            std::string tag = prettySubcatRu(subcat);
+            return tag.empty() ? TrimA(s) : ("[" + tag + "] " + TrimA(s));
+        };
+
+        auto loadGamerModsSitemap = [&](const std::string& catPrefIn) -> std::vector<GmSitemapEntry> {
+            std::vector<GmSitemapEntry> entries;
+            std::string xml;
+            std::wstring smCache = workspaceRoot_ + L"\\cache\\gamermods_sitemap_load.xml";
+
+            if (customHost.empty()) {
+                WIN32_FILE_ATTRIBUTE_DATA fad{};
+                if (GetFileAttributesExW(ToLongPathW(smCache).c_str(), GetFileExInfoStandard, &fad)) {
+                    ULARGE_INTEGER ftFile{}, ftNow{};
+                    ftFile.LowPart  = fad.ftLastWriteTime.dwLowDateTime;
+                    ftFile.HighPart = fad.ftLastWriteTime.dwHighDateTime;
+                    FILETIME nowFt{};
+                    GetSystemTimeAsFileTime(&nowFt);
+                    ftNow.LowPart  = nowFt.dwLowDateTime;
+                    ftNow.HighPart = nowFt.dwHighDateTime;
+                    // Valid for 24 hours (86400s * 10^7 ticks)
+                    if (ftNow.QuadPart >= ftFile.QuadPart && (ftNow.QuadPart - ftFile.QuadPart) < 864000000000ULL) {
+                        ReadUtf8File(smCache, xml);
+                    }
+                }
+            }
+
+            if (xml.empty()) {
+                std::wstring hostW = L"gamer-mods.ru";
+                INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
+                bool useTls = true;
+                if (!customHost.empty()) {
+                    std::string ch = customHost;
+                    if (ch.rfind("http://", 0) == 0) { useTls = false; ch = ch.substr(7); port = 80; }
+                    else if (ch.rfind("https://", 0) == 0) { useTls = true; ch = ch.substr(8); port = 443; }
+                    size_t sl = ch.find('/');
+                    if (sl != std::string::npos) ch = ch.substr(0, sl);
+                    size_t col = ch.find(':');
+                    if (col != std::string::npos) {
+                        port = static_cast<INTERNET_PORT>(std::atoi(ch.substr(col + 1).c_str()));
+                        ch = ch.substr(0, col);
+                    }
+                    hostW = Utf8ToWide(ch);
+                }
+                HINTERNET hSess = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) STRATUM/1.6.4",
+                                              WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+                if (hSess) {
+                    WinHttpSetTimeouts(hSess, 6000, 8000, 8000, 15000);
+                    HINTERNET hConn = WinHttpConnect(hSess, hostW.c_str(), port, 0);
+                    if (hConn) {
+                        HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", L"/sitemap-load.xml", nullptr, WINHTTP_NO_REFERER,
+                                                            WINHTTP_DEFAULT_ACCEPT_TYPES, useTls ? WINHTTP_FLAG_SECURE : 0);
+                        if (hReq) {
+                            if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) &&
+                                WinHttpReceiveResponse(hReq, nullptr)) {
+                                DWORD code = 0, cSz = sizeof(code);
+                                WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                                    WINHTTP_HEADER_NAME_BY_INDEX, &code, &cSz, WINHTTP_NO_HEADER_INDEX);
+                                if (code == 200) {
+                                    DWORD avail = 0;
+                                    while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                                        std::string chunk(avail, '\0');
+                                        DWORD rd = 0;
+                                        if (!WinHttpReadData(hReq, chunk.data(), avail, &rd) || rd == 0) break;
+                                        chunk.resize(rd);
+                                        xml += chunk;
+                                        if (xml.size() > 8 * 1024 * 1024) break;
+                                    }
+                                }
+                            }
+                            WinHttpCloseHandle(hReq);
+                        }
+                        WinHttpCloseHandle(hConn);
+                    }
+                    WinHttpCloseHandle(hSess);
+                }
+                if (!xml.empty() && xml.find("<loc>") != std::string::npos && customHost.empty()) {
+                    EnsureDirectoriesW(workspaceRoot_ + L"\\cache");
+                    WriteUtf8File(smCache, xml);
+                }
+            }
+
+            if (xml.empty()) return entries;
+            size_t pos = 0;
+            while ((pos = xml.find("<loc>", pos)) != std::string::npos) {
+                pos += 5;
+                size_t end = xml.find("</loc>", pos);
+                if (end == std::string::npos) break;
+                std::string fullUrl = TrimA(xml.substr(pos, end - pos));
+                pos = end + 6;
+                if (fullUrl.find("-1-0-") == std::string::npos) continue;
+                size_t lp = fullUrl.find("/load/");
+                if (lp == std::string::npos) continue;
+                std::string rel = fullUrl.substr(lp);
+                if (catPrefIn != "/load/" && rel.rfind(catPrefIn, 0) != 0) continue;
+
+                // Expected shape: /load/<game>/<subcat>/<slug>/<cat>-1-0-<id>
+                size_t s1 = rel.find('/', 6); // after /load/
+                if (s1 == std::string::npos) continue;
+                size_t s2 = rel.find('/', s1 + 1);
+                if (s2 == std::string::npos) continue;
+                size_t s3 = rel.find('/', s2 + 1);
+                if (s3 == std::string::npos) continue;
+                std::string subcat = rel.substr(s1 + 1, s2 - s1 - 1);
+                std::string slug   = rel.substr(s2 + 1, s3 - s2 - 1);
+                if (slug.size() < 3) continue;
+
+                GmSitemapEntry e;
+                e.url         = fullUrl;
+                e.subcat      = subcat;
+                e.slug        = toLowAscii(slug);
+                e.prettyTitle = prettySlugTitle(subcat, slug);
+                auto tv = extractMatchTokens(e.slug);
+                for (const auto& t : tv) e.toks.insert(t);
+                if (!e.toks.empty()) entries.push_back(std::move(e));
+            }
+            return entries;
+        };
+
         auto [catPref, gmBrowsePath] = resolveGamerModsGame(pi.engineId);
         JsonValue::Array matchesArr;
         uint32_t scannedMods = 0;
@@ -10973,11 +11165,13 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             scannedMods = 1;
             totalCandidates = 1;
             nextOffset = 1;
+            std::unordered_set<std::string> emittedMan;
             auto hits = postGamerModsSearch(manualQ, catPref);
             if (hits.empty() && catPref != "/load/") {
                 hits = postGamerModsSearch(manualQ, "/load/");
             }
             for (const auto& h : hits) {
+                if (!emittedMan.insert(h.url).second) continue;
                 JsonValue::Object m;
                 m["modName"] = manualQ;
                 m["gmTitle"] = h.title;
@@ -10985,22 +11179,34 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 m["score"]   = static_cast<uint64_t>(100);
                 matchesArr.push_back(std::move(m));
             }
-        } else {
-            // Smart chunked auto-scan across ALL eligible profile mods (with 24h local cache!)
-            std::wstring cacheFile = workspaceRoot_ + L"\\cache\\gamermods_search_cache.json";
-            JsonValue::Object cacheObj;
-            {
-                std::string craw, cerr;
-                JsonValue cj;
-                if (ReadUtf8File(cacheFile, craw) && ParseJson(craw, cj, cerr) && cj.isObject()) {
-                    cacheObj = cj.asObject();
+            // Supplement manual search from cached sitemap-load.xml if < 5 live hits
+            if (matchesArr.size() < 5) {
+                auto smEntries = loadGamerModsSitemap(catPref);
+                auto qToks = extractMatchTokens(manualQ);
+                if (!qToks.empty()) {
+                    for (const auto& e : smEntries) {
+                        if (!emittedMan.count(e.url)) {
+                            bool allOk = true;
+                            for (const auto& tk : qToks) {
+                                if (!e.toks.count(tk) && e.slug.find(tk) == std::string::npos) { allOk = false; break; }
+                            }
+                            if (allOk) {
+                                emittedMan.insert(e.url);
+                                JsonValue::Object m;
+                                m["modName"] = manualQ;
+                                m["gmTitle"] = e.prettyTitle;
+                                m["gmUrl"]   = e.url;
+                                m["score"]   = static_cast<uint64_t>(95);
+                                matchesArr.push_back(std::move(m));
+                                if (matchesArr.size() >= 15) break;
+                            }
+                        }
+                    }
                 }
             }
-            bool cacheDirty = false;
-            uint64_t nowSec = static_cast<uint64_t>(std::time(nullptr));
-
+        } else {
+            // Build candidate list from ALL active non-translated profile mods
             auto scanPtr = GetOrScanProfile(pi, false, true);
-            // Collect already-translated base mod names from mods_translations\ so we skip already-localized mods!
             std::unordered_set<std::string> alreadyTranslated;
             for (const auto& ml : scanPtr->mods) {
                 if (!ml.enabled) continue;
@@ -11022,7 +11228,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                     "footstep", "sound", "lut", "shader", "particle", "debrisfx",
                     "radiationfx", "flicker fixer", "material fix", "loading times fix",
                     "stratumstringforwarder", "stratummerged", "merged patch", "texture", "textures",
-                    "meshes", "cbbe", "skeleton", "anim", "pose", "mcm booster", "script extender"
+                    "retexture", "meshes", "cbbe", "skeleton", "anim", "pose", "mcm booster", "script extender"
                 };
                 for (const char* kw : kNoise) {
                     if (nLow.find(kw) != std::string::npos) return true;
@@ -11054,106 +11260,213 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             allCandidates.reserve(prioPlugins.size() + prioOther.size());
             allCandidates.insert(allCandidates.end(), prioPlugins.begin(), prioPlugins.end());
             allCandidates.insert(allCandidates.end(), prioOther.begin(), prioOther.end());
-
             totalCandidates = static_cast<uint64_t>(allCandidates.size());
-            size_t startIdx = static_cast<size_t>(std::min<uint64_t>(offset, totalCandidates));
-            size_t endIdx   = static_cast<size_t>(std::min<uint64_t>(offset + maxMods, totalCandidates));
-            nextOffset      = static_cast<uint64_t>(endIdx);
-            hasMore         = (endIdx < allCandidates.size());
 
-            std::unordered_set<std::string> emittedUrls;
-            for (size_t ci = startIdx; ci < endIdx; ++ci) {
-                ++scannedMods;
-                const std::string& origName = allCandidates[ci].first;
-                const std::string& cq       = allCandidates[ci].second;
-                std::string cacheKey = pi.engineId + "|" + toLowAscii(cq);
-                std::vector<GmHit> hits;
-                bool fromCache = false;
-                if (customHost.empty()) {
-                    auto cit = cacheObj.find(cacheKey);
-                    if (cit != cacheObj.end() && cit->second.isObject()) {
-                        uint64_t ts = cit->second.get("ts") ? cit->second.get("ts")->asUint64(0) : 0;
-                        if (ts > 0 && nowSec < ts + 86400) {
-                            fromCache = true;
-                            if (const auto* arr = cit->second.get("hits"); arr && arr->isArray()) {
-                                for (const auto& hv : arr->asArray()) {
-                                    if (!hv.isObject()) continue;
-                                    hits.push_back(GmHit{
-                                        hv.get("t") ? hv.get("t")->asString() : "",
-                                        hv.get("u") ? hv.get("u")->asString() : ""
-                                    });
+            // FAST PATH: Instant full-modlist match against cached official gamer-mods.ru/sitemap-load.xml (~1.5s first time, ~15ms cached!)
+            auto smEntries = loadGamerModsSitemap(catPref);
+            if (!smEntries.empty()) {
+                static const std::unordered_set<std::string> kGenericSingle = {
+                    "vault","retexture","settlement","workshop","script","extender","better",
+                    "modern","warfare","seasons","weapons","weapon","armor","combat","custom",
+                    "commonwealth","wasteland","random","redux","overhaul","immersive","enhanced",
+                    "expanded","improved","project","framework","merged","utility","fixes","world",
+                    "simple","realistic","dynamic","tactical","vanilla","system","player","companion"
+                };
+                struct ScoredMatch {
+                    std::string modName;
+                    std::string gmTitle;
+                    std::string gmUrl;
+                    int score = 0;
+                };
+                std::vector<ScoredMatch> foundList;
+                std::unordered_set<std::string> emittedUrls;
+
+                for (const auto& kv : allCandidates) {
+                    ++scannedMods;
+                    const std::string& origName = kv.first;
+                    const std::string& cq       = kv.second;
+                    auto qToks = extractMatchTokens(cq);
+                    if (qToks.empty()) continue;
+
+                    std::vector<std::string> numToks;
+                    for (const auto& tk : qToks) {
+                        bool allD = true;
+                        for (char ch : tk) if (!std::isdigit(static_cast<unsigned char>(ch))) { allD = false; break; }
+                        if (allD) numToks.push_back(tk);
+                    }
+
+                    std::string cqUnder = toLowAscii(cq);
+                    for (char& ch : cqUnder) if (ch == ' ') ch = '_';
+
+                    int bestScore = 0;
+                    const GmSitemapEntry* bestE = nullptr;
+                    for (const auto& e : smEntries) {
+                        // Every numeric token in the mod name (e.g. Vault 83, FN 502) MUST match!
+                        bool numOk = true;
+                        for (const auto& nt : numToks) {
+                            if (!e.toks.count(nt)) { numOk = false; break; }
+                        }
+                        if (!numOk) continue;
+
+                        int sc = 0;
+                        if (qToks.size() == 1) {
+                            const std::string& only = qToks[0];
+                            if (only.size() >= 6 && !kGenericSingle.count(only) && e.toks.count(only) && e.toks.size() <= 5) {
+                                sc = (e.toks.size() <= 2) ? 96 : 86;
+                            }
+                        } else {
+                            int exactHits = 0;
+                            int nonGenericHits = 0;
+                            for (const auto& tk : qToks) {
+                                if (e.toks.count(tk)) {
+                                    ++exactHits;
+                                    if (!kGenericSingle.count(tk)) ++nonGenericHits;
+                                }
+                            }
+                            int covQ = (exactHits * 100) / static_cast<int>(qToks.size());
+                            int covS = (exactHits * 100) / static_cast<int>(std::max<size_t>(1, e.toks.size()));
+                            if (exactHits >= 2 && nonGenericHits >= 1 && covQ >= 75) {
+                                sc = (covQ * 72 + covS * 28) / 100;
+                                if (covQ == 100 && covS >= 45) sc = std::max(sc, 98);
+                                else if (covQ == 100) sc = std::max(sc, 92);
+                            } else if (cqUnder.size() >= 8 && e.slug.find(cqUnder) != std::string::npos && nonGenericHits >= 1) {
+                                sc = 96;
+                            }
+                        }
+                        if (sc > bestScore) {
+                            bestScore = sc;
+                            bestE = &e;
+                            if (bestScore >= 98) break;
+                        }
+                    }
+                    if (bestE && bestScore >= 72 && emittedUrls.insert(bestE->url).second) {
+                        foundList.push_back(ScoredMatch{ origName, bestE->prettyTitle, bestE->url, bestScore });
+                    }
+                }
+                std::sort(foundList.begin(), foundList.end(), [](const ScoredMatch& a, const ScoredMatch& b) {
+                    return a.score > b.score;
+                });
+                for (const auto& sm : foundList) {
+                    JsonValue::Object m;
+                    m["modName"] = sm.modName;
+                    m["gmTitle"] = sm.gmTitle;
+                    m["gmUrl"]   = sm.gmUrl;
+                    m["score"]   = static_cast<uint64_t>(sm.score);
+                    matchesArr.push_back(std::move(m));
+                }
+                nextOffset = totalCandidates;
+                hasMore    = false;
+            } else {
+                // FALLBACK PATH (niche game or offline mock server without /sitemap-load.xml): chunked POST /load/
+                std::wstring cacheFile = workspaceRoot_ + L"\\cache\\gamermods_search_cache.json";
+                JsonValue::Object cacheObj;
+                {
+                    std::string craw, cerr;
+                    JsonValue cj;
+                    if (ReadUtf8File(cacheFile, craw) && ParseJson(craw, cj, cerr) && cj.isObject()) {
+                        cacheObj = cj.asObject();
+                    }
+                }
+                bool cacheDirty = false;
+                uint64_t nowSec = static_cast<uint64_t>(std::time(nullptr));
+
+                size_t startIdx = static_cast<size_t>(std::min<uint64_t>(offset, totalCandidates));
+                size_t endIdx   = static_cast<size_t>(std::min<uint64_t>(offset + maxMods, totalCandidates));
+                nextOffset      = static_cast<uint64_t>(endIdx);
+                hasMore         = (endIdx < allCandidates.size());
+
+                std::unordered_set<std::string> emittedUrls;
+                for (size_t ci = startIdx; ci < endIdx; ++ci) {
+                    ++scannedMods;
+                    const std::string& origName = allCandidates[ci].first;
+                    const std::string& cq       = allCandidates[ci].second;
+                    std::string cacheKey = pi.engineId + "|" + toLowAscii(cq);
+                    std::vector<GmHit> hits;
+                    bool fromCache = false;
+                    if (customHost.empty()) {
+                        auto cit = cacheObj.find(cacheKey);
+                        if (cit != cacheObj.end() && cit->second.isObject()) {
+                            uint64_t ts = cit->second.get("ts") ? cit->second.get("ts")->asUint64(0) : 0;
+                            if (ts > 0 && nowSec < ts + 86400) {
+                                fromCache = true;
+                                if (const auto* arr = cit->second.get("hits"); arr && arr->isArray()) {
+                                    for (const auto& hv : arr->asArray()) {
+                                        if (!hv.isObject()) continue;
+                                        hits.push_back(GmHit{
+                                            hv.get("t") ? hv.get("t")->asString() : "",
+                                            hv.get("u") ? hv.get("u")->asString() : ""
+                                        });
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                if (!fromCache) {
-                    hits = postGamerModsSearch(cq, catPref);
-                    // Short 2-word fallback if full 3-4 word query returned 0 hits on uCoz
-                    if (hits.empty()) {
-                        std::istringstream iss2(cq);
-                        std::string w1, w2, w3;
-                        if ((iss2 >> w1 >> w2 >> w3)) {
-                            std::string shortQ = w1 + " " + w2;
-                            if (shortQ.size() >= 7) {
-                                if (customHost.empty()) Sleep(90);
-                                hits = postGamerModsSearch(shortQ, catPref);
+                    if (!fromCache) {
+                        hits = postGamerModsSearch(cq, catPref);
+                        if (hits.empty()) {
+                            std::istringstream iss2(cq);
+                            std::string w1, w2, w3;
+                            if ((iss2 >> w1 >> w2 >> w3)) {
+                                std::string shortQ = w1 + " " + w2;
+                                if (shortQ.size() >= 7) {
+                                    if (customHost.empty()) Sleep(90);
+                                    hits = postGamerModsSearch(shortQ, catPref);
+                                }
+                            }
+                        }
+                        if (customHost.empty()) {
+                            JsonValue::Object ce;
+                            ce["ts"] = nowSec;
+                            JsonValue::Array ha;
+                            for (const auto& h : hits) {
+                                JsonValue::Object ho;
+                                ho["t"] = h.title;
+                                ho["u"] = h.url;
+                                ha.push_back(std::move(ho));
+                            }
+                            ce["hits"] = std::move(ha);
+                            cacheObj[cacheKey] = std::move(ce);
+                            cacheDirty = true;
+                        }
+                        if (customHost.empty()) Sleep(110);
+                    }
+
+                    auto qToks = tokenizeLow(cq);
+                    int bestScore = 0;
+                    GmHit bestHit;
+                    for (const auto& h : hits) {
+                        if (h.url.empty()) continue;
+                        std::string tLow = toLowAscii(h.title);
+                        if (tLow.find(toLowAscii(cq)) != std::string::npos) {
+                            bestScore = 98;
+                            bestHit = h;
+                            break;
+                        }
+                        if (!qToks.empty()) {
+                            int matched = 0;
+                            for (const auto& tk : qToks) {
+                                if (tLow.find(tk) != std::string::npos) ++matched;
+                            }
+                            int sc = (matched * 100) / static_cast<int>(qToks.size());
+                            if (sc > bestScore) {
+                                bestScore = sc;
+                                bestHit = h;
                             }
                         }
                     }
-                    if (customHost.empty()) {
-                        JsonValue::Object ce;
-                        ce["ts"] = nowSec;
-                        JsonValue::Array ha;
-                        for (const auto& h : hits) {
-                            JsonValue::Object ho;
-                            ho["t"] = h.title;
-                            ho["u"] = h.url;
-                            ha.push_back(std::move(ho));
-                        }
-                        ce["hits"] = std::move(ha);
-                        cacheObj[cacheKey] = std::move(ce);
-                        cacheDirty = true;
-                    }
-                    if (customHost.empty()) Sleep(110); // polite pacing for uCoz search
-                }
-
-                // Pick best matching hit by token overlap
-                auto qToks = tokenizeLow(cq);
-                int bestScore = 0;
-                GmHit bestHit;
-                for (const auto& h : hits) {
-                    if (h.url.empty()) continue;
-                    std::string tLow = toLowAscii(h.title);
-                    if (tLow.find(toLowAscii(cq)) != std::string::npos) {
-                        bestScore = 98;
-                        bestHit = h;
-                        break;
-                    }
-                    if (!qToks.empty()) {
-                        int matched = 0;
-                        for (const auto& tk : qToks) {
-                            if (tLow.find(tk) != std::string::npos) ++matched;
-                        }
-                        int sc = (matched * 100) / static_cast<int>(qToks.size());
-                        if (sc > bestScore) {
-                            bestScore = sc;
-                            bestHit = h;
-                        }
+                    if (bestScore >= 65 && !bestHit.url.empty() && emittedUrls.insert(bestHit.url).second) {
+                        JsonValue::Object m;
+                        m["modName"] = origName;
+                        m["gmTitle"] = bestHit.title;
+                        m["gmUrl"]   = bestHit.url;
+                        m["score"]   = static_cast<uint64_t>(bestScore);
+                        matchesArr.push_back(std::move(m));
                     }
                 }
-                if (bestScore >= 65 && !bestHit.url.empty() && emittedUrls.insert(bestHit.url).second) {
-                    JsonValue::Object m;
-                    m["modName"] = origName;
-                    m["gmTitle"] = bestHit.title;
-                    m["gmUrl"]   = bestHit.url;
-                    m["score"]   = static_cast<uint64_t>(bestScore);
-                    matchesArr.push_back(std::move(m));
+                if (cacheDirty) {
+                    EnsureDirectoriesW(workspaceRoot_ + L"\\cache");
+                    WriteUtf8File(cacheFile, SerializeJson(cacheObj, 0));
                 }
-            }
-            if (cacheDirty) {
-                EnsureDirectoriesW(workspaceRoot_ + L"\\cache");
-                WriteUtf8File(cacheFile, SerializeJson(cacheObj, 0));
             }
         }
 

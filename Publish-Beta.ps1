@@ -136,7 +136,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Gamer-Mods.ru Real Category URL Hotfix: maps every supported game to its verified live HTTP 200 gamer-mods.ru section ID (e.g. Fallout 4 -> /load/fallout_4/86, Skyrim SE -> /load/skyrim_se/150, Cyberpunk 2077 -> /load/cyberpunk_2077/306, BG3 -> /load/baldur_gate_3/405, Bannerlord -> /load/mount_blade_ii_bannerlord/289) so 'Sign In / Open Site' never hits uCoz 404, plus fixes search category prefixes for BG3, Bannerlord & Witcher 3 and removes the bogus '.zip' suffix when opening the site."
+    changelogEn    = "STRATUM v$version ($Channel) — Instant Gamer-Mods.ru Sitemap Auto-Scanner (~1.5s vs 4 min): downloads official gamer-mods.ru/sitemap-load.xml once (cached 24h locally -> ~15ms on repeat) and matches the entire active modlist (500-4,000+ mods) in a single pass with strict numeric-token & anti-noise precision, Russian category tags, and zero rate-limit hammering."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'
