@@ -136,7 +136,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Instant Gamer-Mods.ru Sitemap Auto-Scanner (~1.5s vs 4 min): downloads official gamer-mods.ru/sitemap-load.xml once (cached 24h locally -> ~15ms on repeat) and matches the entire active modlist (500-4,000+ mods) in a single pass with strict numeric-token & anti-noise precision, Russian category tags, and zero rate-limit hammering."
+    changelogEn    = "STRATUM v$version ($Channel) — Gamer-Mods.ru UI Render Hotfix: fixes ReferenceError (esc -> escHtml) in renderGmMatches() that prevented instant Gamer-Mods.ru matches from displaying in the Translations UI."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

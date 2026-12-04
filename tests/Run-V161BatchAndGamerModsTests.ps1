@@ -20,9 +20,11 @@ Write-Host "============================================================" -Foreg
 Write-Host "  STRATUM v1.6.1-beta — Batch Direct + Gamer-Mods E2E Suite" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
-# T1: app.js syntax, Zero-Trace audit & 8-locale parity
+# T1: app.js syntax, undefined-esc guard, Zero-Trace audit & 8-locale parity
 & node --check "$root\ui\web\app.js"
 Assert-T161 ($LASTEXITCODE -eq 0) "T1a: ui/web/app.js passes node --check with 0 syntax errors"
+$appJsRaw = [IO.File]::ReadAllText("$root\ui\web\app.js", [Text.UTF8Encoding]::new($false))
+Assert-T161 (-not ($appJsRaw -match '(?<![A-Za-z0-9_])esc\(')) "T1a2: Zero undefined esc() calls in ui/web/app.js (uses escHtml)"
 
 $webFiles = Get-ChildItem "$root\ui\web" -File -Recurse | Where-Object { $_.Extension -in @('.html', '.css', '.js', '.json') }
 $forbiddenHits = @()
@@ -63,7 +65,7 @@ $reqHtml = @(
     'id="gmSearchInput"', 'id="btnGmSearchManual"', 'id="btnGmAutoScan"',
     'id="btnGmStopScan"', 'id="btnGmLoginSite"',
     'id="btnGmOpenDir"', 'id="btnGmOpenBrowser"', 'id="btnGmApplyPending"',
-    'id="gmMatchesList"', 'styles.css?v=164', 'app.js?v=164'
+    'id="gmMatchesList"', 'styles.css?v=165', 'app.js?v=165'
 )
 $missHtml = $reqHtml | Where-Object { $html.IndexOf($_) -lt 0 }
 Assert-T161 ($missHtml.Count -eq 0) "T2a: All v1.6.1 Batch Direct & Gamer-Mods DOM elements present in index.html (missing=$($missHtml -join ','))"

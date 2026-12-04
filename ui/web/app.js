@@ -6850,15 +6850,15 @@
         <div class="gm-row">
           <input type="checkbox" class="trans-chk gm-chk" data-idx="${idx}" ${checked} />
           <div class="trans-cell">
-            <span class="trans-mod-name" title="${esc(m.modName)}">${esc(m.modName)}</span>
+            <span class="trans-mod-name" title="${escHtml(m.modName)}">${escHtml(m.modName)}</span>
           </div>
           <div class="trans-arrow">→</div>
           <div class="trans-cell">
-            <span class="trans-mod-name" title="${esc(m.gmTitle)}">${esc(m.gmTitle)}</span>
-            <span class="trans-mod-sub" title="${esc(m.gmUrl)}">${esc(shortPath)}</span>
+            <span class="trans-mod-name" title="${escHtml(m.gmTitle)}">${escHtml(m.gmTitle)}</span>
+            <span class="trans-mod-sub" title="${escHtml(m.gmUrl)}">${escHtml(shortPath)}</span>
           </div>
           <span class="gm-score-pill">${Number(m.score || 100)}%</span>
-          <button class="action-btn ghost small gm-open-one" data-idx="${idx}" title="${esc(m.gmUrl)}">🌐</button>
+          <button class="action-btn ghost small gm-open-one" data-idx="${idx}" title="${escHtml(m.gmUrl)}">🌐</button>
         </div>
       `;
     }).join('');
