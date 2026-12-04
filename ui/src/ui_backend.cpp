@@ -10679,6 +10679,30 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
     }
 
     // ---- GAMER-MODS.RU TRANSLATION SEARCH, PENDING DOWNLOADS & AUTO-MOUNT ----
+    auto resolveGamerModsGame = [](const std::string& engineId) -> std::pair<std::string, std::string> {
+        // Returns { searchHrefPrefix, liveBrowsePath } — every browse path verified HTTP 200 on gamer-mods.ru!
+        std::string e = engineId;
+        for (char& c : e) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (e == "fallout4")                             return { "/load/fallout_4/",                "/load/fallout_4/86" };
+        if (e == "skyrimse" || e == "skyrimvr")          return { "/load/skyrim_se/",                "/load/skyrim_se/150" };
+        if (e == "skyrim" || e == "skyrimle")            return { "/load/skyrim_le/",                "/load/skyrim_le/2" };
+        if (e == "starfield")                            return { "/load/starfield/",                "/load/starfield/342" };
+        if (e == "cyberpunk2077")                        return { "/load/cyberpunk_2077/",           "/load/cyberpunk_2077/306" };
+        if (e == "bg3" || e == "baldursgate3")           return { "/load/baldur_gate_3/",            "/load/baldur_gate_3/405" };
+        if (e == "bannerlord")                           return { "/load/mount_blade_ii_bannerlord/","/load/mount_blade_ii_bannerlord/289" };
+        if (e == "oblivionremastered")                   return { "/load/oblivion_remastered/",      "/load/oblivion_remastered/421" };
+        if (e == "oblivion")                             return { "/load/oblivion/",                 "/load/oblivion/185" };
+        if (e == "falloutnv")                            return { "/load/fallout_new_vegas/",        "/load/fallout_new_vegas/240" };
+        if (e == "fallout3")                             return { "/load/fallout_3/",                "/load/fallout_3/238" };
+        if (e == "witcher3")                             return { "/load/the_witcher_3_wild_hunt/",  "/load/the_witcher_3_wild_hunt/117" };
+        if (e == "kcd" || e == "kcd2")                   return { "/load/kingdom_come_deliverance/", "/load/kingdom_come_deliverance/177" };
+        if (e == "morrowind")                            return { "/load/morrowind/",                "/load/morrowind/212" };
+        if (e == "daysgone")                             return { "/load/days_gone/",                "/load/days_gone/372" };
+        if (e == "kenshi")                               return { "/load/kenshi/",                   "/load/kenshi/346" };
+        if (e == "xcom2")                                return { "/load/x_com_2/",                  "/load/x_com_2/435" };
+        return { "/load/", "/load/" };
+    };
+
     if (path == "/api/translations/gamermods/pending" && method == "GET") {
         std::string pid = query.count("profileId") ? query["profileId"] : "";
         ProfileInfo pi;
@@ -10687,22 +10711,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             closesocket(s);
             return;
         }
-        std::string engLow = pi.engineId;
-        for (char& c : engLow) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-        std::string gmCat = "/load/";
-        if (engLow == "fallout4") gmCat = "/load/fallout_4/";
-        else if (engLow == "skyrimse" || engLow == "skyrimvr") gmCat = "/load/skyrim_se/";
-        else if (engLow == "starfield") gmCat = "/load/starfield/";
-        else if (engLow == "cyberpunk2077") gmCat = "/load/cyberpunk_2077/";
-        else if (engLow == "bg3" || engLow == "baldursgate3") gmCat = "/load/baldurs_gate_3/";
-        else if (engLow == "oblivion" || engLow == "oblivionremastered") gmCat = "/load/oblivion/";
-        else if (engLow == "falloutnv") gmCat = "/load/fallout_new_vegas/";
-        else if (engLow == "fallout3") gmCat = "/load/fallout_3/";
-        else if (engLow == "witcher3") gmCat = "/load/vedmak_3/";
-        else if (engLow == "stalker2") gmCat = "/load/stalker_2/";
-        else if (engLow == "bannerlord") gmCat = "/load/mount_blade/";
-        else if (engLow == "eldenring") gmCat = "/load/elden_ring/";
-        else if (engLow == "kcd2") gmCat = "/load/kingdom_come/";
+        auto [gmCat, gmBrowse] = resolveGamerModsGame(pi.engineId);
 
         std::wstring dlDir = pi.profileDir + L"\\translations_dl";
         JsonValue::Array filesArr;
@@ -10725,7 +10734,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["count"]    = static_cast<uint64_t>(filesArr.size());
         resp["dir"]      = WideToUtf8(dlDir);
         resp["category"] = gmCat;
-        resp["siteUrl"]  = "https://gamer-mods.ru" + gmCat;
+        resp["siteUrl"]  = "https://gamer-mods.ru" + gmBrowse;
         resp["files"]    = std::move(filesArr);
         SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
         closesocket(s);
@@ -10753,23 +10762,6 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         auto toLowAscii = [](std::string x) {
             for (char& c : x) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
             return x;
-        };
-        auto gmCatForEngine = [&](const std::string& eng) -> std::string {
-            std::string e = toLowAscii(eng);
-            if (e == "fallout4") return "/load/fallout_4/";
-            if (e == "skyrimse" || e == "skyrimvr") return "/load/skyrim_se/";
-            if (e == "starfield") return "/load/starfield/";
-            if (e == "cyberpunk2077") return "/load/cyberpunk_2077/";
-            if (e == "bg3" || e == "baldursgate3") return "/load/baldurs_gate_3/";
-            if (e == "oblivion" || e == "oblivionremastered") return "/load/oblivion/";
-            if (e == "falloutnv") return "/load/fallout_new_vegas/";
-            if (e == "fallout3") return "/load/fallout_3/";
-            if (e == "witcher3") return "/load/vedmak_3/";
-            if (e == "stalker2") return "/load/stalker_2/";
-            if (e == "bannerlord") return "/load/mount_blade/";
-            if (e == "eldenring") return "/load/elden_ring/";
-            if (e == "kcd2") return "/load/kingdom_come/";
-            return "/load/";
         };
         auto urlEncForm = [](const std::string& sIn) -> std::string {
             std::string o;
@@ -10970,7 +10962,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             return hits;
         };
 
-        std::string catPref = gmCatForEngine(pi.engineId);
+        auto [catPref, gmBrowsePath] = resolveGamerModsGame(pi.engineId);
         JsonValue::Array matchesArr;
         uint32_t scannedMods = 0;
         uint64_t totalCandidates = 0;
@@ -11185,7 +11177,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["mode"]            = manualQ.empty() ? std::string("auto") : std::string("manual");
         resp["engineId"]        = pi.engineId;
         resp["category"]        = catPref;
-        resp["siteUrl"]         = "https://gamer-mods.ru" + catPref;
+        resp["siteUrl"]         = "https://gamer-mods.ru" + gmBrowsePath;
         resp["scannedMods"]     = static_cast<uint64_t>(scannedMods);
         resp["totalCandidates"] = totalCandidates;
         resp["offset"]          = offset;

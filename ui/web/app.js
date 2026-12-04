@@ -6802,7 +6802,9 @@
         startIndex: 0,
         items: items.map(m => ({
           name: m.gmTitle || m.modName || 'Gamer-Mods',
-          expectedFilename: ((m.modName || m.gmTitle || 'translation').replace(/[\\/:*?"<>|]/g, '_')) + '.zip',
+          expectedFilename: m.isBrowseSite
+            ? 'Gamer-Mods.ru'
+            : (((m.modName || m.gmTitle || 'translation').replace(/[\\/:*?"<>|]/g, '_')) + '.zip'),
           url: m.gmUrl,
           instructions: t('gm.browserInstructions')
         }))
@@ -6989,6 +6991,7 @@
     btnGmLoginSite.onclick = async () => {
       await refreshGamerModsPending();
       openGmItemsInBrowser([{
+        isBrowseSite: true,
         modName: 'Gamer-Mods.ru',
         gmTitle: 'Gamer-Mods.ru — Авторизация и каталог',
         gmUrl: gmSiteUrl || 'https://gamer-mods.ru/load/'

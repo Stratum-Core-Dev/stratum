@@ -4,6 +4,14 @@
 
 ---
 
+## [1.6.3] — 2026-12-04 (Хотфикс реальных URL разделов Gamer-Mods.ru с ID категорий — без 404!)
+
+### Исправления
+- **Точные адреса разделов `gamer-mods.ru` с числовыми ID категорий (`ui/src/ui_backend.cpp`):** кнопка **`🔑 Войти / Открыть сайт`** теперь открывает реальные живые страницы каталога (проверены живым `HTTP 200`: Fallout 4 → `/load/fallout_4/86`, Skyrim SE → `/load/skyrim_se/150`, Cyberpunk 2077 → `/load/cyberpunk_2077/306`, Baldur's Gate 3 → `/load/baldur_gate_3/405`, Bannerlord → `/load/mount_blade_ii_bannerlord/289`, Oblivion Remastered → `/load/oblivion_remastered/421`, Starfield → `/load/starfield/342`, The Witcher 3 → `/load/the_witcher_3_wild_hunt/117` и др.) вместо обрезанного `/load/fallout_4/`, который отдавал 404 на uCoz. Также исправлен фильтр поиска для Baldur's Gate 3, Bannerlord и Witcher 3.
+- **Чистая подпись в окне встроенного браузера (`ui/web/app.js`):** при открытии каталога/входа больше не приписывается `.zip` к `Gamer-Mods.ru`.
+
+---
+
 ## [1.6.2] — 2026-12-04 (Прямой вход на Gamer-Mods.ru в 1 клик + умный автопоиск по всей сборке с живым прогрессом)
 
 ### Улучшения Gamer-Mods.ru (`ui/src/ui_backend.cpp`, `ui/web/app.js`, `ui/web/index.html`)

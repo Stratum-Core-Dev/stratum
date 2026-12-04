@@ -63,7 +63,7 @@ $reqHtml = @(
     'id="gmSearchInput"', 'id="btnGmSearchManual"', 'id="btnGmAutoScan"',
     'id="btnGmStopScan"', 'id="btnGmLoginSite"',
     'id="btnGmOpenDir"', 'id="btnGmOpenBrowser"', 'id="btnGmApplyPending"',
-    'id="gmMatchesList"', 'styles.css?v=162', 'app.js?v=162'
+    'id="gmMatchesList"', 'styles.css?v=163', 'app.js?v=163'
 )
 $missHtml = $reqHtml | Where-Object { $html.IndexOf($_) -lt 0 }
 Assert-T161 ($missHtml.Count -eq 0) "T2a: All v1.6.1 Batch Direct & Gamer-Mods DOM elements present in index.html (missing=$($missHtml -join ','))"
@@ -272,7 +272,7 @@ srv.listen(port, '127.0.0.1');
 
     # T6: Gamer-Mods.ru Pending Check + 1-Click Extract, Unwrap & Safe VFS Mount E2E
     $pendBefore = Invoke-RestMethod -Uri "$base/api/translations/gamermods/pending?profileId=$pidKey" -Headers $hdrs
-    Assert-T161 ($pendBefore.ok -and $pendBefore.count -eq 2 -and $pendBefore.siteUrl -eq 'https://gamer-mods.ru/load/fallout_4/') "T6a: /api/translations/gamermods/pending detected 2 archives & siteUrl=$($pendBefore.siteUrl)"
+    Assert-T161 ($pendBefore.ok -and $pendBefore.count -eq 2 -and $pendBefore.siteUrl -eq 'https://gamer-mods.ru/load/fallout_4/86') "T6a: /api/translations/gamermods/pending detected 2 archives & live siteUrl=$($pendBefore.siteUrl)"
 
     $applyBody = @{ profileId = $pidKey; language = 'ru' } | ConvertTo-Json -Compress
     $applyRes = Invoke-RestMethod -Uri "$base/api/translations/gamermods/apply" -Method Post -Headers $hdrs -ContentType 'application/json' -Body $applyBody
