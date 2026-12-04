@@ -1,0 +1,56 @@
+{
+  "schema": "stratum-tweak-studio/1",
+  "archetype": "generic",
+  "titleEn": "Universal Profile Tweak Studio",
+  "titleRu": "Универсальная студия твиков профиля",
+  "subtitleEn": "Non-destructive isolated profile tweaks for RE Engine, Divinity, TaleWorlds, FromSoftware, Paradox, CryEngine & MonoGame titles.",
+  "subtitleRu": "Неразрушающая настройка изолированного профиля для RE Engine, Divinity, TaleWorlds, FromSoftware, Paradox, CryEngine и MonoGame.",
+  "presets": [
+    {
+      "id": "default",
+      "nameEn": "Clean Isolated Defaults",
+      "nameRu": "Чистые изолированные настройки",
+      "descEn": "Enables STRATUM profile config overlay without modifying base game files.",
+      "descRu": "Включает неразрушающий оверлей настроек профиля без изменения оригинальных файлов игры.",
+      "values": {
+        "gen_log_level": "info",
+        "gen_fps_overlay": "0"
+      }
+    }
+  ],
+  "controls": [
+    {
+      "id": "gen_log_level",
+      "category": "Profile Diagnostics",
+      "slot": "@profile_cfg",
+      "section": "StratumProfile",
+      "key": "LogLevel",
+      "type": "select",
+      "options": [
+        { "value": "minimal", "labelEn": "Minimal", "labelRu": "Минимальный" },
+        { "value": "info", "labelEn": "Standard (Info)", "labelRu": "Стандартный (Info)" },
+        { "value": "verbose", "labelEn": "Verbose Trace", "labelRu": "Подробный (Verbose)" }
+      ],
+      "defaultVal": "info",
+      "labelEn": "Profile VFS Diagnostic Verbosity",
+      "labelRu": "Детализация логов профиля VFS",
+      "descEn": "Stored cleanly inside your isolated profile directory.",
+      "descRu": "Хранится строго в изолированной папке профиля."
+    },
+    {
+      "id": "gen_fps_overlay",
+      "category": "Profile Diagnostics",
+      "slot": "@profile_cfg",
+      "section": "StratumProfile",
+      "key": "ShowPerfSummary",
+      "type": "toggle",
+      "onVal": "1",
+      "offVal": "0",
+      "defaultVal": "0",
+      "labelEn": "Record Session Timing Metrics",
+      "labelRu": "Записывать телеметрию времени запуска",
+      "descEn": "Logs startup timing telemetry per session.",
+      "descRu": "Пишет тайминги запуска в лог сессии."
+    }
+  ]
+}

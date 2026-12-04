@@ -69,6 +69,16 @@ To isolate STRATUM VFS overhead from OS kernel / antivirus overhead, we instrume
 | **Total Launch Time (Click Play → Main Menu)** | `2:25` (`145 s`) | **`1:01`** (`61 s`) | Remaining `~54.8 s` is Creation Engine loading `1,032` plugins + `161` F4SE DLLs + ENB shaders |
 
 ### Engineering Takeaways (Zero Antivirus Exclusions!)
-STRATUM **never** recommends weakening antivirus protection or adding mod folders to Defender exclusions. Instead, the telemetry above directly drove two clean-room, security-preserving architectural features introduced in `v1.2.19-beta`:
-1. **Non-Destructive Turbo Archive Compiler (`Loose → Native BA2 / BSA v105`):** packs static loose assets (`.nif`, `.bgsm`, `.hkx`, `.wav`, `.fuz`, `.pex`, etc.) into a handful of native game archives (`0.067 ms` open latency even under full real-time antivirus scanning) while hiding loose duplicates via zero-copy SHM `hide_file=` whiteouts and keeping source mods 100% immutable.
-2. **Official Windows 11 Dev Drive (`ReFS`) Diagnostics:** detects Microsoft's official Dev Drive volume state (`FSCTL_QUERY_PERSISTENT_VOLUME_STATE` / `PERSISTENT_VOLUME_STATE_DEV_VOLUME`), where Windows Defender remains **100% enabled** in Microsoft's asynchronous Performance Mode without any exclusions.
+STRATUM **never** recommends weakening antivirus protection or adding mod folders to Defender exclusions. Instead, the telemetry above directly drove three clean-room, security-preserving architectural features:
+1. **Turbo VFS v3 — 16-Thread `Async Hyper-Prewarm` + Self-Learning `boot_hotset.idx` + `SHM v3` Zero-Syscall Metadata Cache (`v1.4.0-beta`):**
+   - **Root Cause Proven on `2,400` Real Cold OmenRim Mod Files (`2026-12-04`, outside all exclusions, Windows Defender 100% ON):**
+     - `800` cold files on **1 thread** (how `SkyrimSE`/`Fallout4`/SKSE/F4SE/MO2 load): `4,034.3 ms` (**`5.043 ms/file`** → `+75.6 s` stall on 15,000 files!).
+     - `800` cold files via **16-thread Read-Only Pre-Warm (`Open + Read 4KB`)**: `347.7 ms` (**`0.435 ms/file`** — **11.6× faster wall time** because `MsMpEng.exe` is multi-threaded across all CPU cores!).
+     - Subsequent **1-thread game read** on the same `800` files: **`18.5 ms` (`0.023 ms/file` — 219× faster!)** because Microsoft Defender legitimately cached each clean verdict in its NTFS FCB Stream Context.
+   - **4,007-Mod OmenRim VFS Probe (`%TEMP%`, outside all exclusions):**
+     - `Data\*` (`2,002` entries across `4,007` layers): `90.0 ms` (`SHM v2`) → **`9.38 ms`** (`SHM v3` zero-syscall RAM directory merge, **9.6× faster**).
+     - `SKSE\Plugins\*` (`537` entries): `4.8 ms` → **`0.64 ms`** (**7.5× faster**).
+     - `1,000× GetFileAttributes[Ex]`: **`992 / 1,000` (99.2%)** answered directly from `SHM v3` RAM (`0` kernel syscalls, `1.75 ms`).
+     - Opening `600` real mod files (`400` Data + `200` SKSE) while 16-thread `Async Hyper-Prewarm` ran in background (`5,760` cold files warmed in `2.6 s` at `~2,200 files/s`): `2,767 ms` → **`40.02 ms`** (`ntKernelMs`: `2,746 ms → 17 ms`).
+2. **Non-Destructive Turbo Archive Compiler (`Loose → Native BA2 / BSA v105`):** packs static loose assets (`.nif`, `.bgsm`, `.hkx`, `.wav`, `.fuz`, `.pex`, etc.) into a handful of native game archives (`0.067 ms` open latency even under full real-time antivirus scanning) while hiding loose duplicates via zero-copy SHM `hide_file=` whiteouts and keeping source mods 100% immutable.
+3. **Official Windows 11 Dev Drive (`ReFS`) Diagnostics:** detects Microsoft's official Dev Drive volume state (`FSCTL_QUERY_PERSISTENT_VOLUME_STATE` / `PERSISTENT_VOLUME_STATE_DEV_VOLUME`), where Windows Defender remains **100% enabled** in Microsoft's asynchronous Performance Mode without any exclusions.

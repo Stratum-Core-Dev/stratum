@@ -164,6 +164,7 @@ public:
     std::string DisplayName() const override { return "Fallout 4"; }
     std::string ShortTag() const override { return "FO4"; }
     std::string EngineFamily() const override { return "Creation Engine"; }
+    std::string Archetype() const override { return "creation"; }
     std::string LoadOrderFormat() const override { return "bethesda_plugins_txt"; }
     std::string ModsMountRelative() const override { return "Data"; }
     uint32_t SteamAppId() const override { return 377160; }
@@ -221,6 +222,7 @@ public:
     std::string DisplayName() const override { return "Skyrim Special Edition"; }
     std::string ShortTag() const override { return "SSE"; }
     std::string EngineFamily() const override { return "Creation Engine"; }
+    std::string Archetype() const override { return "creation"; }
     std::string LoadOrderFormat() const override { return "bethesda_plugins_txt"; }
     std::string ModsMountRelative() const override { return "Data"; }
     uint32_t SteamAppId() const override { return 489830; }
@@ -278,6 +280,7 @@ public:
     std::string DisplayName() const override { return "Cyberpunk 2077"; }
     std::string ShortTag() const override { return "CP77"; }
     std::string EngineFamily() const override { return "REDengine 4"; }
+    std::string Archetype() const override { return "redengine"; }
     std::string LoadOrderFormat() const override { return "redengine_modlist"; }
     std::string ModsMountRelative() const override { return ""; } // Root-mounted: archive\pc\mod, red4ext\, r6\, bin\x64\plugins
     uint32_t SteamAppId() const override { return 1091500; }
@@ -365,6 +368,7 @@ public:
     std::string DisplayName() const override { return "Baldur's Gate 3"; }
     std::string ShortTag() const override { return "BG3"; }
     std::string EngineFamily() const override { return "Divinity Engine 4"; }
+    std::string Archetype() const override { return "divinity"; }
     std::string LoadOrderFormat() const override { return "bg3_modsettings_lsx"; }
     std::string ModsMountRelative() const override { return "Mods"; }
     uint32_t SteamAppId() const override { return 1086940; }
@@ -629,6 +633,7 @@ public:
     std::string DisplayName() const override { return "Mount & Blade II: Bannerlord"; }
     std::string ShortTag() const override { return "M&B2"; }
     std::string EngineFamily() const override { return "TaleWorlds Engine"; }
+    std::string Archetype() const override { return "taleworlds"; }
     std::string LoadOrderFormat() const override { return "bannerlord_launcher_xml"; }
     std::string ModsMountRelative() const override { return "Modules"; }
     uint32_t SteamAppId() const override { return 261550; }
@@ -754,14 +759,31 @@ public:
     }
 };
 
-// ==================== DATA-DRIVEN JSON CATALOG ADAPTER (EXTENSIBLE TO ANY NEXUS COLLECTIONS GAME!) ====================
+// ==================== DATA-DRIVEN JSON CATALOG v2 ADAPTER (EXTENSIBLE TO 50-300+ GAMES ACROSS 12 ARCHETYPES!) ====================
 struct JsonEngineDef {
-    std::string id, displayName, shortTag, engineFamily, gogGameId;
+    std::string id, displayName, shortTag, engineFamily, archetype, tweakProfile, gogGameId;
     std::string mainExeRel, altExeRel, seExeRel, scriptExtenderName;
-    std::string modsMountRel, loadOrderFormat, docsVirtSuffix, appDataVirtSuffix;
+    std::string modsMountRel, loadOrderFormat, docsVirtSuffix, appDataVirtSuffix, roamingVirtSuffix, localLowVirtSuffix;
     uint32_t steamAppId = 0;
     std::vector<std::string> crashParsers;
+    std::vector<EngineToolHint> tools;
 };
+
+static std::string InferArchetypeFromFamily(const std::string& fam, const std::string& loFmt) {
+    std::string low = ToLowerA(fam);
+    if (loFmt == "bethesda_plugins_txt" || low.find("creation") != std::string::npos || low.find("gamebryo") != std::string::npos) return "creation";
+    if (loFmt == "ue_paks" || low.find("unreal") != std::string::npos) return "unreal";
+    if (low.find("unity") != std::string::npos || low.find("bepinex") != std::string::npos) return "unity";
+    if (low.find("redengine") != std::string::npos) return "redengine";
+    if (low.find("re engine") != std::string::npos) return "re_engine";
+    if (low.find("divinity") != std::string::npos || low.find("larian") != std::string::npos) return "divinity";
+    if (low.find("taleworlds") != std::string::npos) return "taleworlds";
+    if (low.find("fromsoftware") != std::string::npos) return "fromsoftware";
+    if (low.find("clausewitz") != std::string::npos || low.find("paradox") != std::string::npos) return "paradox";
+    if (low.find("cryengine") != std::string::npos) return "cryengine";
+    if (low.find("monogame") != std::string::npos || low.find("xna") != std::string::npos) return "monogame";
+    return "generic";
+}
 
 class GenericJsonEngineAdapter final : public IEngineAdapter {
 public:
@@ -771,6 +793,17 @@ public:
     std::string DisplayName() const override { return def_.displayName; }
     std::string ShortTag() const override { return def_.shortTag; }
     std::string EngineFamily() const override { return def_.engineFamily; }
+    std::string Archetype() const override {
+        return !def_.archetype.empty() ? def_.archetype : InferArchetypeFromFamily(def_.engineFamily, def_.loadOrderFormat);
+    }
+    std::string TweakProfile() const override {
+        return !def_.tweakProfile.empty() ? def_.tweakProfile : Archetype();
+    }
+    std::vector<EngineToolHint> KnownTools() const override {
+        auto out = DefaultToolsForArchetype(Archetype());
+        for (const auto& t : def_.tools) out.push_back(t);
+        return out;
+    }
     std::string LoadOrderFormat() const override { return def_.loadOrderFormat; }
     std::string ModsMountRelative() const override { return def_.modsMountRel; }
     uint32_t SteamAppId() const override { return def_.steamAppId; }
@@ -815,11 +848,13 @@ public:
                                     const std::wstring& gameDir, const std::vector<std::wstring>& initialLayers) const override {
         std::wstring up = EnvVarW(L"USERPROFILE");
         std::wstring la = EnvVarW(L"LOCALAPPDATA");
+        std::wstring ro = EnvVarW(L"APPDATA");
         std::wstring modsVirt = def_.modsMountRel.empty() ? gameDir : (gameDir + L"\\" + Utf8ToWide(def_.modsMountRel));
 
         std::ostringstream oss;
         oss << "# STRATUM Multi-Engine Profile (" << profileName << ")\n";
         oss << "# engine=" << def_.id << "\n";
+        oss << "# archetype=" << Archetype() << "\n";
         oss << "# game_name=" << def_.displayName << "\n\n";
         if (!def_.modsMountRel.empty()) {
             oss << "[root]\nvirtual=" << WideToUtf8(gameDir) << "\noverwrite=" << WideToUtf8(profileDir + L"\\overwrite\\Root") << "\nisolate=0\n\n";
@@ -841,7 +876,15 @@ public:
         }
         if (!def_.appDataVirtSuffix.empty() && !la.empty()) {
             oss << "[root]\nvirtual=" << WideToUtf8(la + L"\\" + Utf8ToWide(def_.appDataVirtSuffix))
-                << "\noverwrite=" << WideToUtf8(profileDir + L"\\profile\\AppData") << "\nisolate=1\n";
+                << "\noverwrite=" << WideToUtf8(profileDir + L"\\profile\\AppData") << "\nisolate=1\n\n";
+        }
+        if (!def_.roamingVirtSuffix.empty() && !ro.empty()) {
+            oss << "[root]\nvirtual=" << WideToUtf8(ro + L"\\" + Utf8ToWide(def_.roamingVirtSuffix))
+                << "\noverwrite=" << WideToUtf8(profileDir + L"\\profile\\Roaming") << "\nisolate=1\n\n";
+        }
+        if (!def_.localLowVirtSuffix.empty() && !up.empty()) {
+            oss << "[root]\nvirtual=" << WideToUtf8(up + L"\\AppData\\LocalLow\\" + Utf8ToWide(def_.localLowVirtSuffix))
+                << "\noverwrite=" << WideToUtf8(profileDir + L"\\profile\\LocalLow") << "\nisolate=1\n\n";
         }
         return oss.str();
     }
@@ -904,6 +947,8 @@ std::vector<JsonEngineDef> LoadCatalogDefs(const std::wstring& workspaceRoot) {
         d.displayName        = gs("displayName");
         d.shortTag           = gs("shortTag");
         d.engineFamily       = gs("engineFamily");
+        d.archetype          = gs("archetype");
+        d.tweakProfile       = gs("tweakProfile");
         d.gogGameId          = gs("gogGameId");
         d.mainExeRel         = gs("mainExeRel");
         d.altExeRel          = gs("altExeRel");
@@ -913,9 +958,22 @@ std::vector<JsonEngineDef> LoadCatalogDefs(const std::wstring& workspaceRoot) {
         d.loadOrderFormat    = gs("loadOrderFormat");
         d.docsVirtSuffix     = gs("docsVirtSuffix");
         d.appDataVirtSuffix  = gs("appDataVirtSuffix");
+        d.roamingVirtSuffix  = gs("roamingVirtSuffix");
+        d.localLowVirtSuffix = gs("localLowVirtSuffix");
         if (auto* v = item.get("steamAppId")) d.steamAppId = static_cast<uint32_t>(v->asUint64());
         if (auto* cp = item.get("crashParsers"); cp && cp->isArray()) {
             for (const auto& x : cp->asArray()) if (x.isString()) d.crashParsers.push_back(x.asString());
+        }
+        if (auto* ts = item.get("tools"); ts && ts->isArray()) {
+            for (const auto& t : ts->asArray()) {
+                if (!t.isObject()) continue;
+                EngineToolHint th;
+                if (auto* v = t.get("exe"))      th.exeLow      = ToLowerA(v->asString());
+                if (auto* v = t.get("name"))     th.displayName = v->asString();
+                if (auto* v = t.get("category")) th.category    = v->asString();
+                if (auto* v = t.get("args"))     th.defaultArgs = v->asString();
+                if (!th.exeLow.empty() && !th.displayName.empty()) d.tools.push_back(std::move(th));
+            }
         }
         if (!d.id.empty() && !d.mainExeRel.empty()) out.push_back(std::move(d));
     }
@@ -923,6 +981,90 @@ std::vector<JsonEngineDef> LoadCatalogDefs(const std::wstring& workspaceRoot) {
 }
 
 } // namespace
+
+std::vector<EngineToolHint> DefaultToolsForArchetype(const std::string& archetype) {
+    std::string a = ToLowerA(archetype);
+    if (a == "creation") {
+        return {
+            { "fo4edit.exe",                           "FO4Edit",                  "xEdit",     "" },
+            { "fo4edit64.exe",                         "FO4Edit (64-bit)",         "xEdit",     "" },
+            { "sseedit.exe",                           "SSEEdit",                  "xEdit",     "" },
+            { "sseedit64.exe",                         "SSEEdit (64-bit)",         "xEdit",     "" },
+            { "xtesedit64.exe",                        "xTESEdit (64-bit)",        "xEdit",     "" },
+            { "xedit64.exe",                           "xEdit (64-bit)",           "xEdit",     "" },
+            { "sf1edit64.exe",                         "SF1Edit (64-bit)",         "xEdit",     "" },
+            { "fnvedit.exe",                           "FNVEdit",                  "xEdit",     "" },
+            { "fo3edit.exe",                           "FO3Edit",                  "xEdit",     "" },
+            { "tes4edit.exe",                          "TES4Edit",                 "xEdit",     "" },
+            { "bodyslide x64.exe",                     "BodySlide x64",            "BodySlide", "" },
+            { "bodyslide.exe",                         "BodySlide",                "BodySlide", "" },
+            { "outfitstudio x64.exe",                  "Outfit Studio x64",        "BodySlide", "" },
+            { "pandora behaviour engine+.exe",         "Pandora Behaviour Engine+","Animation", "" },
+            { "nemesis unlimited behavior engine.exe", "Nemesis Behavior Engine",  "Animation", "" },
+            { "dyndolodx64.exe",                       "DynDOLOD x64",             "LOD",       "" },
+            { "texgenx64.exe",                         "TexGen x64",               "LOD",       "" },
+            { "xlodgenx64.exe",                        "xLODGen x64",              "LOD",       "" },
+            { "sselodgenx64.exe",                      "SSELODGen x64",            "LOD",       "" },
+            { "synthesis.exe",                         "Synthesis Patcher",        "Patcher",   "" },
+            { "creationkit.exe",                       "Creation Kit",             "Official",  "" },
+            { "wrye bash.exe",                         "Wrye Bash",                "Utility",   "" },
+            { "bethini.exe",                           "BethINI",                  "Config",    "" }
+        };
+    }
+    if (a == "redengine") {
+        return {
+            { "wolvenkit.exe",           "WolvenKit",             "Modding",      "" },
+            { "wolvenkit.cli.exe",       "WolvenKit CLI",         "Modding",      "" },
+            { "redmod.exe",              "REDmod CLI",            "Official",     "" },
+            { "witcherscriptmerger.exe", "Witcher Script Merger", "ScriptMerger", "" },
+            { "witcher3modmanager.exe",  "Witcher 3 Mod Manager", "Utility",      "" }
+        };
+    }
+    if (a == "unreal") {
+        return {
+            { "fmodel.exe",     "FModel Asset Viewer", "Assets",  "" },
+            { "unrealpak.exe",  "UnrealPak CLI",       "Packer",  "" },
+            { "repak.exe",      "repak CLI",           "Packer",  "" }
+        };
+    }
+    if (a == "unity") {
+        return {
+            { "unitymodmanager.exe", "Unity Mod Manager", "Loader",  "" },
+            { "rimpy.exe",           "RimPy Mod Manager", "Utility", "" },
+            { "rimsort.exe",         "RimSort",           "Utility", "" }
+        };
+    }
+    if (a == "divinity") {
+        return {
+            { "bg3modmanager.exe", "BG3 Mod Manager", "Utility", "" },
+            { "converterapp.exe",  "LSLib Converter", "Packer",  "" }
+        };
+    }
+    if (a == "re_engine") {
+        return {
+            { "modmanager.exe", "Fluffy Mod Manager", "Utility", "" }
+        };
+    }
+    if (a == "fromsoftware") {
+        return {
+            { "modengine2_launcher.exe", "ModEngine 2",  "Loader",  "" },
+            { "smithbox.exe",            "Smithbox",     "Editor",  "" },
+            { "dsmapstudio.exe",         "DSMapStudio",  "Editor",  "" },
+            { "uxm.exe",                 "UXM Unpacker", "Packer",  "" }
+        };
+    }
+    if (a == "taleworlds") {
+        return {
+            { "bannerlord.blse.launcherex.exe", "BLSE LauncherEx", "Loader", "" },
+            { "butrloader.exe",                 "BUTRLoader",      "Loader", "" }
+        };
+    }
+    return {};
+}
+
+std::vector<EngineToolHint> IEngineAdapter::KnownTools() const {
+    return DefaultToolsForArchetype(Archetype());
+}
 
 std::vector<std::unique_ptr<IEngineAdapter>> CreateAllAdapters(const std::wstring& workspaceRoot) {
     std::vector<std::unique_ptr<IEngineAdapter>> v;
@@ -1238,6 +1380,7 @@ std::vector<DetectedGameInfo> DiscoverAllGames(const std::wstring& workspaceRoot
         info.displayName        = ad->DisplayName();
         info.shortTag           = ad->ShortTag();
         info.engineFamily       = ad->EngineFamily();
+        info.archetype          = ad->Archetype();
         info.loadOrderFormat    = ad->LoadOrderFormat();
         info.modsMountRel       = ad->ModsMountRelative();
         info.steamAppId         = ad->SteamAppId();

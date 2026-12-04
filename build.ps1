@@ -86,8 +86,10 @@ if (Test-Path $uiExe) {
     "$root\core\engines\runtime_guard.cpp" `
     "$root\core\engines\engine_doctor.cpp" `
     "$root\core\engines\turbo_archive.cpp" `
+    "$root\core\engines\conflict_patcher.cpp" `
     "$root\core\engines\migrator.cpp" `
     "$root\core\config\config_overlay.cpp" `
+    "$root\core\config\tweak_studio.cpp" `
     "$root\core\nexus\nexus_client.cpp" `
     "$root\core\nexus\collection_autopilot.cpp" `
     "$root\core\nexus\wabbajack_importer.cpp" `

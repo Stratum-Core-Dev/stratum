@@ -1,7 +1,7 @@
 # STRATUM — Multi-Engine Mod Management Platform & Native C++20 VFS Engine
 
 <p align="center">
-  <strong>Clean-Room C++20 x64 Virtual File System • Multi-Engine Architecture (14+ Games & Growing) • Zero-Copy Profiles • CAS Delta Engine</strong><br/>
+  <strong>Clean-Room C++20 x64 Virtual File System • Multi-Engine Architecture (59+ Games & Growing Across 12 Archetypes) • Zero-Copy Profiles • Built-in Tweak Studio & Conflict Patcher</strong><br/>
   <a href="https://stratum-core.com"><strong>Official Website (stratum-core.com)</strong></a> •
   <a href="https://github.com/Stratum-Core-Dev/stratum/releases"><strong>Downloads & Releases</strong></a> •
   <a href="#supported-games--real-verification-status"><strong>Verification Status</strong></a> •
@@ -9,7 +9,7 @@
   <a href="#russian--описание-на-русском"><strong>Русская версия</strong></a>
 </p>
 
-> **Active Beta (`v1.3.0-beta`):** STRATUM is in **active beta development** — I am continuously testing it across real games, improving performance, and expanding modular engine support via JSON adapters. Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
+> **Active Beta (`v1.4.0-beta`):** STRATUM is in **active beta development** — I am continuously testing it across real games, improving performance, and expanding modular engine support via JSON archetypes (`59+` games across `12` engine families). Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
 
 ---
 
@@ -25,9 +25,9 @@ STRATUM is built for the modding community with zero dark patterns:
 
 ## Supported Games & Real Verification Status
 
-STRATUM currently ships with **14 games across 8 game engine families** — and the list will keep growing (any new game can be added declaratively in `engines/catalog.json` without recompiling).
+STRATUM currently ships with **59+ games across 12 engine archetypes** (`5` native C++ flagship adapters + `54` modular JSON definitions in `engines/catalog.json` — and the list keeps growing without recompiling C++).
 
-We believe in **radical honesty** about what has already been live-tested in real gameplay versus what is currently verified only by automated VFS/adapter tests:
+I believe in **radical honesty** about what has already been live-tested in real gameplay versus what is currently verified only by automated VFS/adapter/tool tests:
 
 | Status | Game | Game Engine | What Was Actually Verified |
 |---|---|---|---|
@@ -35,8 +35,8 @@ We believe in **radical honesty** about what has already been live-tested in rea
 | **✅ Live-Verified** | **Fallout 4** (`1.10.163.0` + `F4SE 0.6.23` + ENB / DLSS) | Creation Engine | **Real gameplay:** `1,276` active mod layers (+ Root Builder), `1,032` plugins, `161` virtual F4SE DLL plugins, `162,602` virtual files (`318 GB`), native `CreateBSA -> BTDX v1` Stock Game packing, isolated `.fos`/`.f4se` saves, Cyrillic `OneDrive\Документы` support, `[DOCS_HIT]` verified. |
 | **✅ Live-Verified** | **Cyberpunk 2077** (`RED4ext` / `archive\pc\mod` / `r6`) | REDengine 4 | **Real gameplay:** large Nexus collection mounted directly over Game Root (`0 B` written to game folder), `RED4ext` DLL loading, `.archive` priority & conflict scan, `modlist.txt`, isolated `UserSettings.json` config seeding (skipping `ManualSave-*`). |
 | **✅ Live-Verified** | **Mount & Blade II: Bannerlord** (`BLSE`) | TaleWorlds Engine | **Real launch:** `2,679` virtual files in `StratumVFS_x64.dll`, `SubModule.xml` DAG load order, `LauncherData.xml`, `.NET CLR` DLL auto-unblock, multi-process child VFS inheritance. |
-| **🧪 Adapter & Config Tested** | **Baldur's Gate 3** (`modsettings.lsx`), **The Witcher 3** (`user.settings`), **S.T.A.L.K.E.R. 2** (`GameUserSettings.ini`), **Starfield** (`SFSE`) | Divinity Engine 4 / REDengine 3 / Unreal Engine 5 / Creation Engine 2 | Automated Steam VDF discovery, profile creation, load-order round-trip (`modsettings.lsx`, `plugins.txt`), and isolated config seeding (skipping saves/crashes). *Live gameplay testers welcome!* |
-| **📋 Catalog Beta** | **Fallout: New Vegas**, **Oblivion Remastered**, **Hogwarts Legacy**, **Kingdom Come: Deliverance II**, **Elden Ring**, **Stardew Valley** | Creation / UE4-5 / CryEngine / FromSoftware / MonoGame (SMAPI) | Defined in `engines/catalog.json` with isolated config/save roots & storefront auto-discovery. *Needs live community testing!* |
+| **🧪 Adapter, Tweak Studio & Patcher E2E Tested** | **Baldur's Gate 3**, **The Witcher 3**, **S.T.A.L.K.E.R. 2**, **Starfield**, **Palworld**, **Elden Ring** | Divinity 4 / REDengine 3 / Unreal 5 / Creation 2 / FromSoftware | Automated Steam/GOG/Epic discovery, isolated profile config seeding (`Documents`/`Local`/`Roaming`/`LocalLow`), per-archetype VFS tool auto-discovery, Tweak Studio INI/JSON round-trip, and 3-way conflict patching. *Live gameplay testers welcome!* |
+| **📋 Catalog v2 Beta (50+ Titles)** | **Creation:** FNV, FO3, Oblivion/Remastered, Morrowind, Skyrim/FO4 VR • **Unreal 4/5:** Hogwarts Legacy, Manor Lords, Ready or Not, TEKKEN 8, Atomic Heart, Expedition 33, Conan Exiles, DRG • **Unity/BepInEx:** Valheim, RimWorld, Subnautica, Hollow Knight, Lethal Company, Risk of Rain 2, Cities: Skylines I & II, KSP, DSP, Sons of the Forest, V Rising, Timberborn • **RE Engine:** RE2/3/4 Remake, RE Village, MH Wilds, MH Rise, Dragon's Dogma 2, DMC 5 • **FromSoftware / Paradox / CryEngine / MonoGame / Generic:** Sekiro, DS3, AC6, Stellaris, HOI4, CK3, KCD I & II, DOS2, Stardew Valley, No Man's Sky, Factorio, Project Zomboid | 12 Engine Archetypes | Declarative `engines/catalog.json` v2 definitions with isolated config/save roots, `%APPDATA%`/`LocalLow` support, per-archetype tools & Tweak Studio schemas. *Needs live community testing!* |
 
 ---
 
@@ -54,8 +54,8 @@ Summary from live tests on Windows 11 (`Ryzen 5 7500F` / `RTX 4070` / `32 GB RAM
 
 | Component | Purpose |
 |---|---|
-| **`StratumVFS_x64.dll`** | Clean-room x64 NT-syscall Copy-on-Write VFS (`NtCreateFile`, `NtOpenFile`, `NtQueryDirectoryFile[Ex]`, `NtQueryAttributesFile`, `NtSetInformationFile`, `CreateProcessInternalW`) with SHM v2 `O(log N)` binary-search index, immutable RAM directory cache (`g_roDirCache`), zero-syscall Overwrite fast-filter, deferred APC child injection, and automatic CRT `_setmaxstdio` unlock (`8192`). |
-| **`StratumRun.exe`** | Multithreaded SHM v2 index builder, suspended process injector, Windows Job Object (`--wait-tree`), ephemeral Script Extender mounting, `--clean-base` Save Shield, `--lock-borderless` + `HIGHDPIAWARE` display stabilizer, and session forensics. |
+| **`StratumVFS_x64.dll`** | Clean-room x64 NT-syscall Copy-on-Write VFS (`NtCreateFile`, `NtOpenFile`, `NtQueryDirectoryFile[Ex]`, `NtQueryAttributesFile`, `NtSetInformationFile`, `CreateProcessInternalW`) with **SHM v3** zero-syscall RAM metadata & 4,000-layer directory merge, lock-free `boot_hotset.idx` recorder, zero-syscall Overwrite fast-filter, deferred APC child injection, and automatic CRT `_setmaxstdio` unlock (`8192`). |
+| **`StratumRun.exe`** | Multithreaded **SHM v3** index & metadata builder, **16-thread Async Hyper-Prewarm** engine (eliminates single-threaded cold antivirus stalls with zero AV exclusions), suspended process injector, Windows Job Object (`--wait-tree`), ephemeral Script Extender mounting, `--clean-base` Save Shield, `--lock-borderless` + `HIGHDPIAWARE` display stabilizer, and session forensics. |
 | **`StratumPack.exe`** | Multithreaded hardware-CNG `SHA-256` Content-Addressed Storage (CAS) compiler (`~2.85 GB/s`), NTFS `--hardlink` deployment, `--repair` self-healing verifier, and binary delta engine (`diff` / `apply-delta`). |
 | **`StratumUI.exe`** | Native Win32 + WebView2 desktop platform with **Player** and **Architect** modes, multi-profile tabs, 8 full UI languages (`EN`, `RU`, `DE`, `PL`, `FR`, `ES`, `JA`, `ZH-CN`), hardware telemetry, and non-destructive config editing. |
 
@@ -68,7 +68,9 @@ Summary from live tests on Windows 11 (`Ryzen 5 7500F` / `RTX 4070` / `32 GB RAM
 - **User Fork + Clean Test Mode:** layer your own mods cleanly above any mod setup without breaking updates; toggle `--clean-base` with automatic Save Shield (`_CleanTest`) for clean diagnostics.
 - **Deep Crash Radar & Engine Doctor:** attributes crash logs (`Buffout 4`, `Crash Logger SSE`, `RED4ext`, `StratumAbort`) directly to the owning VFS mod; detects and fixes Creation Engine plugin/BA2 limits before launch; includes a non-destructive **Turbo Archive Compiler** (`Loose -> BA2 / BSA v105`) and official **Windows 11 Dev Drive (ReFS)** diagnostics (zero antivirus exclusions required).
 - **Nexus Collections Autopilot + BYOF `.wabbajack` + Octodiff:** clean-room `fomod/ModuleConfig.xml` installer with FOMOD memory, in-memory `BSDIFF40` & streaming `OCTODELTA` patching, and 8-language Nexus translation finder.
-- **Reproducible CI & Security Policy:** built transparently via GitHub Actions (`.github/workflows/ci-build.yml`); see [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
+- **Built-in STRATUM Tweak Studio & Native Conflict Patcher (All Engines):** declarative per-archetype tweaker (built-in non-destructive BethINI for Creation, `Engine.ini`/`GameUserSettings.ini` for Unreal 4/5, `UserSettings.json` for REDengine, `BepInEx.cfg` for Unity) + universal 3-way JSON/INI/CFG/YAML merger for all 59+ games and native C++20 binary TES4 `LVLI`/`LVLN`/`LVSP`/`FLST` merger into a 0-slot `ESP-FE` (`StratumMergedPatch.esp`), with 1-click Time Machine rollback.
+- **1-Click External VFS Tools, Drag-and-Drop Priority & Auto-Sort:** launch `xEdit`, `BodySlide`, `Pandora`, `DynDOLOD`, `Witcher Script Merger`, `WolvenKit`, `ModEngine 2`, `Smithbox`, `RimPy`, `FModel`, or any custom `.exe` cleanly inside `StratumVFS_x64.dll`, drag-and-drop mod order, and deterministically auto-sort plugins via binary `TES4` `MAST` / `SubModule.xml` DAGs.
+- **Reproducible CI & Security Policy:** built transparently via GitHub Actions (`.github/workflows/ci-build.yml`); OTA manifests signed with ECDSA P-256; see [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
 
 ---
 
@@ -112,18 +114,18 @@ STRATUM is open-source software licensed under the **GNU Affero General Public L
 
 **STRATUM** — это мульти-движковая **платформа управления модами** и 100% нативный clean-room **C++20 x64 движок виртуальной файловой системы (`StratumVFS v2`)**.
 
-- **Статус: активная бета (`v1.2.20-beta`).** Мы постоянно развиваем платформу, тестируем её в реальных играх и расширяем список поддерживаемых движков и игр.
-- **Все локальные функции — 100% БЕСПЛАТНО НАВСЕГДА:** всё, что работает на вашем ПК без серверных затрат (ядро `StratumVFS v2`, все адаптеры игр, Zero-Copy импорт MO2/Vortex, User Fork / Clean Test Mode, Time Machine, клонирование профилей, Crash Radar, фиксация экрана/DPI, BYOF `.wabbajack`, автопилот коллекций Nexus, 8 языков интерфейса) — **полностью бесплатно и с открытым кодом**, без рекламы, Overwolf и ограничений скорости.
-- **Поддерживаемые игры и честный статус проверки** *(14 игр на 8 семействах движков, список постоянно расширяется через `engines/catalog.json`)*:
+- **Статус: активная бета (`v1.4.0-beta`).** Я постоянно развиваю платформу, тестирую её в реальных играх и расширяю модульную поддержку движков и игр.
+- **Все локальные функции — 100% БЕСПЛАТНО НАВСЕГДА:** всё, что работает на вашем ПК без серверных затрат (ядро `StratumVFS v2`, все 59+ игровых адаптеров, встроенные **Tweak Studio** и **Native Conflict Patcher**, запуск внешних `.exe` в VFS, автосортировка TES4/SubModule, Zero-Copy импорт MO2/Vortex, User Fork / Clean Test Mode, Time Machine, клонирование профилей, Crash Radar, фиксация экрана/DPI, BYOF `.wabbajack`, 4× параллельный автопилот коллекций Nexus, 8 языков интерфейса) — **полностью бесплатно и с открытым кодом**, без рекламы, Overwolf и ограничений скорости.
+- **Поддерживаемые игры и честный статус проверки** *(59+ игр по 12 архетипам движков — 5 нативных флагманских адаптеров + 54 в `engines/catalog.json`, список постоянно растёт без перекомпиляции C++)*:
   - **✅ Проверено вживую в реальной игре (4 игры, 3 разных движка):**
     - **The Elder Scrolls V: Skyrim Special Edition** (*Creation Engine*, `1.5.970` + `SKSE64` + ENB) — `4 007` модов, `1 071` плагин, `214 078` файлов (`295 ГБ`): старт окна **`10,66 с`** (vs `20,44 с` MO2), главное меню **`0:59,04`** (vs `1:13,36–1:17,39` MO2), индексация **`510 мс`**, `0 МБ` дублирования.
-    - **Fallout 4** (*Creation Engine*, `1.10.163.0` + `F4SE` + ENB/DLSS) — `300+` модов, `44` виртуальных F4SE-плагина, `48 618` файлов, кириллица `OneDrive\Документы`, изолированные сейвы и фиксация окна без рамки.
+    - **Fallout 4** (*Creation Engine*, `1.10.163.0` + `F4SE` + ENB/DLSS) — `1 276` модов, `1 032` плагина, `161` виртуальный F4SE-плагин, `162 602` файла (`318 ГБ`), нативная упаковка Stock Game `CreateBSA -> BTDX v1`, кириллица `OneDrive\Документы`, изолированные сейвы и фиксация окна без рамки.
     - **Cyberpunk 2077** (*REDengine 4*, `RED4ext` / `archive\pc\mod` / `r6`) — крупный набор модов смонтирован напрямую поверх корня игры (`0 байт` в папке игры), `RED4ext`, порядок `.archive` и изоляция `UserSettings.json`.
     - **Mount & Blade II: Bannerlord** (*TaleWorlds Engine*, `BLSE`) — `2 679` виртуальных файлов, `SubModule.xml` DAG, `LauncherData.xml`, авто-разблокировка `.NET CLR` DLL.
-  - **🧪 Проверено автотестами адаптеров и изоляции конфигов (ищем живых тестеров!):**
-    - **Baldur's Gate 3** (*Divinity Engine 4*), **The Witcher 3** (*REDengine 3*), **S.T.A.L.K.E.R. 2** (*Unreal Engine 5*), **Starfield** (*Creation Engine 2*).
-  - **📋 Каталожная бета (`engines/catalog.json`, ждём отзывы игроков):**
-    - **Fallout: New Vegas**, **Oblivion Remastered**, **Hogwarts Legacy**, **Kingdom Come: Deliverance II**, **Elden Ring**, **Stardew Valley**.
+  - **🧪 Проверено автотестами адаптеров, Tweak Studio и конфликт-патчера (ищем живых тестеров!):**
+    - **Baldur's Gate 3**, **The Witcher 3**, **S.T.A.L.K.E.R. 2**, **Starfield**, **Palworld**, **Elden Ring**.
+  - **📋 Каталог v2 Бета (50+ игр в `engines/catalog.json`, ждём отзывы игроков):**
+    - **Creation / Gamebryo** (FNV, FO3, Oblivion/Remastered, Morrowind, Skyrim/FO4 VR), **Unreal 4/5** (Hogwarts Legacy, Manor Lords, Ready or Not, TEKKEN 8, Atomic Heart, Expedition 33, Conan Exiles, DRG), **Unity/BepInEx** (Valheim, RimWorld, Subnautica, Hollow Knight, Lethal Company, Risk of Rain 2, Cities: Skylines I & II, KSP, DSP, Sons of the Forest, V Rising, Timberborn), **RE Engine** (RE2/3/4 Remake, RE Village, MH Wilds, MH Rise, Dragon's Dogma 2, DMC 5), **FromSoftware / Paradox / CryEngine / MonoGame / Generic** (Sekiro, DS3, AC6, Stellaris, HOI4, CK3, KCD I & II, DOS2, Stardew Valley, No Man's Sky, Factorio, Project Zomboid).
 - **Официальный сайт и загрузки:** [https://stratum-core.com](https://stratum-core.com)
 - **Поддержать разработку на кофе ☕:** добровольная поддержка через **[GitHub Sponsors](https://github.com/sponsors/BocharovES)** или **[Patreon](https://www.patreon.com/StratumCoreDev)** *(все локальные функции навсегда бесплатны)*.
 - **Лицензия:** **GNU AGPLv3** (открытый исходный код; для коммерческих / закрытых White-Label решений доступно коммерческое лицензирование через [stratum-core.com](https://stratum-core.com)).

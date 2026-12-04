@@ -183,6 +183,8 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (pendingDelProfile) closeDeleteProfileModal();
+      else if (state.tweakModalOpen) closeTweakModal();
+      else if (state.patcherModalOpen) closePatcherModal();
       else if (state.toolsModalOpen) closeToolsModal();
       else if (state.gamePickerOpen) closeGamePicker();
       else if (state.forkModalOpen) closeForkModal();
@@ -403,6 +405,325 @@
         showToast(t('autosort.toast.fail'));
       } finally {
         btnArchAutoSort.disabled = false;
+      }
+    };
+  }
+
+  // ---- V1.4.0: STRATUM TWEAK STUDIO (BUILT-IN UNIVERSAL BETHINI FOR ALL ENGINES) ----
+  let tweakSchemaCache = null;
+  let tweakDraftValues = {};
+
+  function renderTweakStudioBody() {
+    const preEl = document.getElementById('tweakPresetsGrid');
+    const lstEl = document.getElementById('tweakControlsList');
+    if (!tweakSchemaCache || !preEl || !lstEl) return;
+    const isRu = (i18n && i18n.currentCode === 'ru');
+
+    const titleEl = document.getElementById('tweakTitle');
+    const subEl   = document.getElementById('tweakSubtitle');
+    const eyeEl   = document.getElementById('tweakEyebrow');
+    const footEl  = document.getElementById('tweakFooterMeta');
+    if (titleEl) titleEl.textContent = isRu ? (tweakSchemaCache.titleRu || tweakSchemaCache.titleEn) : tweakSchemaCache.titleEn;
+    if (subEl)   subEl.textContent   = isRu ? (tweakSchemaCache.subtitleRu || tweakSchemaCache.subtitleEn) : tweakSchemaCache.subtitleEn;
+    if (eyeEl)   eyeEl.textContent   = `STRATUM TWEAK STUDIO • ${(tweakSchemaCache.archetype || 'generic').toUpperCase()}`;
+    if (footEl)  footEl.textContent  = `${tweakSchemaCache.schemaName || 'generic'}.json • ${tweakSchemaCache.hasBackups ? t('tweak.footer.backupReady') : t('tweak.footer.clean')}`;
+
+    const presets = Array.isArray(tweakSchemaCache.presets) ? tweakSchemaCache.presets : [];
+    preEl.innerHTML = presets.map(p => `
+      <button type="button" class="tweak-preset-card" data-preset-id="${escHtml(p.id)}">
+        <div class="tweak-preset-name">${escHtml(isRu ? (p.nameRu || p.nameEn) : p.nameEn)}</div>
+        <div class="tweak-preset-desc">${escHtml(isRu ? (p.descRu || p.descEn) : p.descEn)}</div>
+      </button>`).join('');
+
+    preEl.querySelectorAll('.tweak-preset-card').forEach(card => {
+      card.onclick = () => {
+        const pid = card.dataset.presetId;
+        const p = presets.find(x => x.id === pid);
+        if (!p || !p.values) return;
+        Object.entries(p.values).forEach(([k, v]) => { tweakDraftValues[k] = String(v); });
+        preEl.querySelectorAll('.tweak-preset-card').forEach(c => c.classList.toggle('active', c === card));
+        renderTweakControlsOnly();
+        showToast(t('tweak.toast.presetLoaded', { name: isRu ? (p.nameRu || p.nameEn) : p.nameEn }));
+      };
+    });
+
+    renderTweakControlsOnly();
+  }
+
+  function renderTweakControlsOnly() {
+    const lstEl = document.getElementById('tweakControlsList');
+    if (!tweakSchemaCache || !lstEl) return;
+    const isRu = (i18n && i18n.currentCode === 'ru');
+    const ctrls = Array.isArray(tweakSchemaCache.controls) ? tweakSchemaCache.controls : [];
+    const byCat = new Map();
+    ctrls.forEach(c => {
+      const cat = c.category || 'General';
+      if (!byCat.has(cat)) byCat.set(cat, []);
+      byCat.get(cat).push(c);
+    });
+
+    const parts = [];
+    for (const [cat, items] of byCat.entries()) {
+      parts.push(`<div class="tweak-cat-head">${escHtml(cat)}</div>`);
+      for (const c of items) {
+        const cur = (c.id in tweakDraftValues) ? tweakDraftValues[c.id] : String(c.currentVal ?? c.defaultVal ?? '');
+        const isMod = String(cur).toLowerCase() !== String(c.defaultVal ?? '').toLowerCase();
+        const lbl = isRu ? (c.labelRu || c.labelEn) : c.labelEn;
+        const dsc = isRu ? (c.descRu || c.descEn) : c.descEn;
+        let inputHtml = '';
+        if (c.type === 'toggle') {
+          const onV = String(c.onVal ?? '1');
+          const checked = String(cur).toLowerCase() === onV.toLowerCase();
+          inputHtml = `<label class="srow toggle-row" style="margin:0;padding:0;background:none;border:none">
+            <input type="checkbox" class="stoggle tweak-input" data-ctrl-id="${escHtml(c.id)}" data-on="${escHtml(onV)}" data-off="${escHtml(String(c.offVal ?? '0'))}" ${checked ? 'checked' : ''} />
+            <span class="stoggle-track"></span>
+          </label>`;
+        } else if (c.type === 'select' && Array.isArray(c.options)) {
+          const optsHtml = c.options.map(o => {
+            const ov = String(o.value ?? '');
+            const ol = isRu ? (o.labelRu || o.labelEn) : o.labelEn;
+            const sel = ov.toLowerCase() === String(cur).toLowerCase() ? 'selected' : '';
+            return `<option value="${escHtml(ov)}" ${sel}>${escHtml(ol)}</option>`;
+          }).join('');
+          inputHtml = `<select class="tweak-input" data-ctrl-id="${escHtml(c.id)}">${optsHtml}</select>`;
+        } else if (c.type === 'range') {
+          inputHtml = `<input type="range" class="tweak-input" data-ctrl-id="${escHtml(c.id)}" min="${c.min ?? 0}" max="${c.max ?? 100}" step="${c.step ?? 1}" value="${escHtml(cur)}" />
+            <span class="tweak-range-val" id="twVal_${escHtml(c.id)}">${escHtml(cur)}</span>`;
+        } else {
+          inputHtml = `<input type="text" class="search-input tweak-input" style="width:140px" data-ctrl-id="${escHtml(c.id)}" value="${escHtml(cur)}" />`;
+        }
+        parts.push(`
+          <div class="tweak-ctrl-row ${isMod ? 'modified' : ''}">
+            <div class="tweak-ctrl-info">
+              <div class="tweak-ctrl-label">${escHtml(lbl)}</div>
+              <div class="tweak-ctrl-desc">${escHtml(dsc)}</div>
+            </div>
+            <div class="tweak-ctrl-input">${inputHtml}</div>
+          </div>`);
+      }
+    }
+    lstEl.innerHTML = parts.join('');
+    lstEl.querySelectorAll('.tweak-input').forEach(el => {
+      el.addEventListener('input', () => {
+        const id = el.dataset.ctrlId;
+        if (el.type === 'checkbox') {
+          tweakDraftValues[id] = el.checked ? el.dataset.on : el.dataset.off;
+        } else {
+          tweakDraftValues[id] = el.value;
+          const vEl = document.getElementById('twVal_' + id);
+          if (vEl) vEl.textContent = el.value;
+        }
+      });
+      el.addEventListener('change', () => {
+        const id = el.dataset.ctrlId;
+        tweakDraftValues[id] = (el.type === 'checkbox') ? (el.checked ? el.dataset.on : el.dataset.off) : el.value;
+      });
+    });
+  }
+
+  async function loadTweakStudio() {
+    const lstEl = document.getElementById('tweakControlsList');
+    if (lstEl) lstEl.innerHTML = `<div class="loading-state">${escHtml(t('tweak.modal.loading'))}</div>`;
+    try {
+      const r = await api(`/api/tweaks/schema?profileId=${encodeURIComponent(state.activeProfileId || '')}`);
+      if (r && r.ok) {
+        tweakSchemaCache = r;
+        tweakDraftValues = {};
+        (r.controls || []).forEach(c => { tweakDraftValues[c.id] = String(c.currentVal ?? c.defaultVal ?? ''); });
+        renderTweakStudioBody();
+      }
+    } catch (_) {
+      if (lstEl) lstEl.innerHTML = `<div class="vfs-tools-empty">${escHtml(t('tweak.toast.fail'))}</div>`;
+    }
+  }
+
+  function openTweakModal() {
+    if (state.settingsOpen) closeSettings();
+    if (state.forkModalOpen) closeForkModal();
+    if (state.toolsModalOpen) closeToolsModal();
+    if (state.patcherModalOpen) closePatcherModal();
+    state.tweakModalOpen = true;
+    document.getElementById('monolithShell').classList.add('settings-open');
+    const st = document.getElementById('tweakStage');
+    if (st) { st.classList.add('open'); st.setAttribute('aria-hidden', 'false'); }
+    loadTweakStudio();
+  }
+  function closeTweakModal() {
+    state.tweakModalOpen = false;
+    if (!state.settingsOpen && !state.forkModalOpen && !state.toolsModalOpen && !state.patcherModalOpen) {
+      document.getElementById('monolithShell').classList.remove('settings-open');
+    }
+    const st = document.getElementById('tweakStage');
+    if (st) { st.classList.remove('open'); st.setAttribute('aria-hidden', 'true'); }
+  }
+
+  const btnArchTweak = document.getElementById('archTweakStudioBtn');
+  if (btnArchTweak) btnArchTweak.onclick = openTweakModal;
+  const btnTweakClose = document.getElementById('tweakCloseBtn');
+  if (btnTweakClose) btnTweakClose.onclick = closeTweakModal;
+  const btnTweakCancel = document.getElementById('tweakCancelBtn');
+  if (btnTweakCancel) btnTweakCancel.onclick = closeTweakModal;
+  const tweakBg = document.getElementById('tweakBackdrop');
+  if (tweakBg) tweakBg.onclick = closeTweakModal;
+
+  const btnTweakApply = document.getElementById('tweakApplyBtn');
+  if (btnTweakApply) {
+    btnTweakApply.onclick = async () => {
+      btnTweakApply.disabled = true;
+      try {
+        const r = await api('/api/tweaks/apply', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId, values: tweakDraftValues })
+        });
+        if (r && r.ok) {
+          showToast(t('tweak.toast.applied', { keys: r.appliedKeys || 0, files: r.filesModified || 0 }));
+          await loadTweakStudio();
+        } else {
+          showToast(t('tweak.toast.fail'));
+        }
+      } catch (_) {
+        showToast(t('tweak.toast.fail'));
+      } finally {
+        btnTweakApply.disabled = false;
+      }
+    };
+  }
+  const btnTweakRevert = document.getElementById('tweakRevertBtn');
+  if (btnTweakRevert) {
+    btnTweakRevert.onclick = async () => {
+      btnTweakRevert.disabled = true;
+      try {
+        const r = await api('/api/tweaks/revert', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId })
+        });
+        if (r && r.ok) {
+          showToast(t('tweak.toast.reverted', { files: r.filesRestored || 0 }));
+          await loadTweakStudio();
+        }
+      } finally {
+        btnTweakRevert.disabled = false;
+      }
+    };
+  }
+
+  // ---- V1.4.0: STRATUM NATIVE CONFLICT PATCHER MODAL (UNIVERSAL 3-WAY + TES4 ESP-FE) ----
+  function renderPatcherReport(rep) {
+    const kpiEl  = document.getElementById('patcherKpiStrip');
+    const listEl = document.getElementById('patcherItemsList');
+    const footEl = document.getElementById('patcherFooterMeta');
+    const revBtn = document.getElementById('patcherRevertBtn');
+    if (!kpiEl || !listEl || !rep) return;
+
+    kpiEl.innerHTML = `
+      <div class="patcher-kpi-box"><div class="patcher-kpi-lbl">${escHtml(t('patcher.kpi.textFiles'))}</div><div class="patcher-kpi-num">${rep.textFilesMerged || 0}</div></div>
+      <div class="patcher-kpi-box"><div class="patcher-kpi-lbl">${escHtml(t('patcher.kpi.textKeys'))}</div><div class="patcher-kpi-num">${rep.textKeysRescued || 0}</div></div>
+      <div class="patcher-kpi-box"><div class="patcher-kpi-lbl">${escHtml(t('patcher.kpi.tes4Recs'))}</div><div class="patcher-kpi-num">${rep.tes4RecordsMerged || 0}</div></div>
+      <div class="patcher-kpi-box"><div class="patcher-kpi-lbl">${escHtml(t('patcher.kpi.tes4Entries'))}</div><div class="patcher-kpi-num">${rep.tes4EntriesRescued || 0}</div></div>`;
+
+    if (footEl) {
+      footEl.textContent = `${(rep.archetype || 'generic').toUpperCase()} • ${rep.patchActive ? t('patcher.status.active') : t('patcher.status.inactive')}`;
+    }
+    if (revBtn) revBtn.disabled = !rep.patchActive;
+
+    const items = Array.isArray(rep.items) ? rep.items : [];
+    if (!items.length) {
+      listEl.innerHTML = `<div class="vfs-tools-empty">${escHtml(t('patcher.modal.empty'))}</div>`;
+      return;
+    }
+    listEl.innerHTML = items.slice(0, 120).map(it => `
+      <div class="patcher-item-row">
+        <div class="patcher-item-top">
+          <span class="patcher-item-target">${escHtml(it.target)}</span>
+          <span class="vfs-tool-cat auto">${escHtml((it.kind || '').toUpperCase())}</span>
+        </div>
+        <div class="patcher-item-meta">${escHtml(it.detail || '')} — ${(it.sources || []).map(escHtml).join(' + ')}</div>
+      </div>`).join('');
+  }
+
+  async function analyzeConflictPatch() {
+    const listEl = document.getElementById('patcherItemsList');
+    if (listEl) listEl.innerHTML = `<div class="loading-state">${escHtml(t('patcher.modal.scanning'))}</div>`;
+    try {
+      const r = await api(`/api/patcher/analyze?profileId=${encodeURIComponent(state.activeProfileId || '')}`);
+      if (r && r.ok) renderPatcherReport(r);
+    } catch (_) {
+      if (listEl) listEl.innerHTML = `<div class="vfs-tools-empty">${escHtml(t('patcher.toast.fail'))}</div>`;
+    }
+  }
+
+  function openPatcherModal() {
+    if (state.settingsOpen) closeSettings();
+    if (state.forkModalOpen) closeForkModal();
+    if (state.toolsModalOpen) closeToolsModal();
+    if (state.tweakModalOpen) closeTweakModal();
+    state.patcherModalOpen = true;
+    document.getElementById('monolithShell').classList.add('settings-open');
+    const st = document.getElementById('patcherStage');
+    if (st) { st.classList.add('open'); st.setAttribute('aria-hidden', 'false'); }
+    analyzeConflictPatch();
+  }
+  function closePatcherModal() {
+    state.patcherModalOpen = false;
+    if (!state.settingsOpen && !state.forkModalOpen && !state.toolsModalOpen && !state.tweakModalOpen) {
+      document.getElementById('monolithShell').classList.remove('settings-open');
+    }
+    const st = document.getElementById('patcherStage');
+    if (st) { st.classList.remove('open'); st.setAttribute('aria-hidden', 'true'); }
+  }
+
+  const btnArchPatcher = document.getElementById('archPatcherBtn');
+  if (btnArchPatcher) btnArchPatcher.onclick = openPatcherModal;
+  const btnPatcherClose = document.getElementById('patcherCloseBtn');
+  if (btnPatcherClose) btnPatcherClose.onclick = closePatcherModal;
+  const patcherBg = document.getElementById('patcherBackdrop');
+  if (patcherBg) patcherBg.onclick = closePatcherModal;
+  const btnPatcherRescan = document.getElementById('patcherRescanBtn');
+  if (btnPatcherRescan) btnPatcherRescan.onclick = analyzeConflictPatch;
+
+  const btnPatcherBuild = document.getElementById('patcherBuildBtn');
+  if (btnPatcherBuild) {
+    btnPatcherBuild.onclick = async () => {
+      btnPatcherBuild.disabled = true;
+      try {
+        const r = await api('/api/patcher/build', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId })
+        });
+        if (r && r.ok) {
+          renderPatcherReport(r);
+          showToast(t('patcher.toast.built', {
+            files: r.textFilesMerged || 0,
+            recs: r.tes4RecordsMerged || 0,
+            rescued: (r.textKeysRescued || 0) + (r.tes4EntriesRescued || 0)
+          }));
+          await loadLayers(false, { skipSidePanels: true });
+        } else {
+          showToast(t('patcher.toast.fail'));
+        }
+      } catch (_) {
+        showToast(t('patcher.toast.fail'));
+      } finally {
+        btnPatcherBuild.disabled = false;
+      }
+    };
+  }
+  const btnPatcherRevert = document.getElementById('patcherRevertBtn');
+  if (btnPatcherRevert) {
+    btnPatcherRevert.onclick = async () => {
+      btnPatcherRevert.disabled = true;
+      try {
+        const r = await api('/api/patcher/revert', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId })
+        });
+        if (r && r.ok) {
+          showToast(t('patcher.toast.reverted'));
+          await analyzeConflictPatch();
+          await loadLayers(false, { skipSidePanels: true });
+        }
+      } finally {
+        btnPatcherRevert.disabled = false;
       }
     };
   }

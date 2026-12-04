@@ -27,13 +27,21 @@ struct BannerlordModuleMeta {
 bool ParseBannerlordSubModuleXml(const std::wstring& subModuleXmlPath, BannerlordModuleMeta& outMeta);
 std::vector<BannerlordModuleMeta> SortBannerlordModules(const std::vector<BannerlordModuleMeta>& modules);
 
+struct EngineToolHint {
+    std::string exeLow;       // lowercase filename e.g. "fo4edit.exe", "witcherscriptmerger.exe"
+    std::string displayName;  // human-readable display name
+    std::string category;     // "xEdit" | "BodySlide" | "ScriptMerger" | "UE4SS" | "ModEngine2" | ...
+    std::string defaultArgs;
+};
+
 struct DetectedGameInfo {
-    std::string engineId;           // fallout4 | skyrimse | cyberpunk2077 | bg3
+    std::string engineId;           // fallout4 | skyrimse | cyberpunk2077 | bg3 | palworld | valheim ...
     std::string displayName;        // "Fallout 4", "Skyrim Special Edition", "Cyberpunk 2077", "Baldur's Gate 3"
     std::string shortTag;           // FO4 | SSE | CP77 | BG3
-    std::string engineFamily;       // Creation Engine | REDengine 4 | Divinity Engine 4
-    std::string loadOrderFormat;    // bethesda_plugins_txt | redengine_modlist | bg3_modsettings_lsx
-    std::string modsMountRel;       // "Data" | "" (game root) | "Mods"
+    std::string engineFamily;       // Creation Engine | REDengine 4 | Unreal Engine 5 | Unity / BepInEx
+    std::string archetype;          // creation | unreal | unity | redengine | re_engine | divinity | taleworlds | fromsoftware | paradox | cryengine | monogame | generic
+    std::string loadOrderFormat;    // bethesda_plugins_txt | redengine_modlist | bg3_modsettings_lsx | ue_paks | unity_bepinex | re_pak | paradox_dlc_load | line_list
+    std::string modsMountRel;       // "Data" | "" (game root) | "Mods" | "BepInEx\\plugins" | ...
     uint32_t steamAppId = 0;
     std::string gogGameId;
     bool detected = false;
@@ -55,6 +63,9 @@ public:
     virtual std::string DisplayName() const = 0;
     virtual std::string ShortTag() const = 0;
     virtual std::string EngineFamily() const = 0;
+    virtual std::string Archetype() const { return "generic"; }
+    virtual std::string TweakProfile() const { return Archetype(); }
+    virtual std::vector<EngineToolHint> KnownTools() const;
     virtual std::string LoadOrderFormat() const = 0;
     virtual std::string ModsMountRelative() const = 0; // "Data" for Bethesda, "" for CP2077 root, "Mods" for BG3
     virtual uint32_t SteamAppId() const = 0;
@@ -86,6 +97,7 @@ public:
 // Registry of all supported engine adapters (native v1.0 flagships + data-driven engines/catalog.json!)
 std::vector<std::unique_ptr<IEngineAdapter>> CreateAllAdapters(const std::wstring& workspaceRoot = L"");
 std::unique_ptr<IEngineAdapter> CreateAdapterById(const std::string& engineId, const std::wstring& workspaceRoot = L"");
+std::vector<EngineToolHint> DefaultToolsForArchetype(const std::string& archetype);
 std::string InferEngineIdFromVirtualPath(const std::string& virtualRootUtf8);
 
 // Live Windows Storefront Auto-Discovery (Steam libraryfolders.vdf + .acf, GOG Registry, Epic Games Manifests, Custom Paths)

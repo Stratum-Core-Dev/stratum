@@ -136,7 +136,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — 1-click External VFS Tools (FO4Edit/SSEEdit/BodySlide/Pandora/DynDOLOD/custom .exe with COW to overwrite\\Data), Mod Drag-and-Drop + priority jump, deterministic TES4 MAST & Bannerlord Load Order Auto-Sort with automatic Time Machine backup, 4x pipelined parallel Nexus Collections downloader/extractor with shared WinHTTP Keep-Alive + SHA-256 index cache + atomic 401/403/429 halt shield, -265 MB RAM & virtualized 4,000+ mod list (26x faster /api/layers), Windows CNG ECDSA P-256 signed OTA with auto-rollback, 1.6s splash, ~0% idle CPU during gameplay, and fixed portable 7z.exe path discovery."
+    changelogEn    = "STRATUM v$version ($Channel) — Turbo VFS v3 (16-thread Async Hyper-Prewarm + self-learning boot_hotset.idx cutting cold antivirus stall up to 11x with ZERO AV exclusions + SHM v3 zero-syscall metadata & 4,000-layer RAM directory cache), Catalog v2 expanding support to 59+ games across 12 engine archetypes with Roaming/LocalLow isolation and dynamic per-engine tools, built-in STRATUM Tweak Studio (universal non-destructive BethINI/UE/REDengine/BepInEx tweaker with presets & 1-click revert), and built-in STRATUM Native Conflict Patcher (universal 3-way JSON/INI/CFG/YAML merger for all engines + native C++20 TES4 LVLI/LVLN/LVSP/FLST binary merger into 0-slot ESP-FE)."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

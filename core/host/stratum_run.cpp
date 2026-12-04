@@ -30,19 +30,30 @@ struct RootSpec {
 
 struct IndexedFile {
     std::wstring relLower;
+    std::wstring origName;
     uint32_t winningLayer = 0;
     uint32_t flags = 0;
+    uint32_t fileAttributes = 0;
+    uint64_t fileSize = 0;
+    uint64_t creationTime = 0;
+    uint64_t lastAccessTime = 0;
+    uint64_t lastWriteTime = 0;
 };
 
 struct IndexedDir {
     std::wstring relLower;
     std::vector<uint32_t> layerRefs;
+    std::vector<uint32_t> childFileRefs;
 };
 
 struct RootIndexData {
     std::vector<IndexedFile> files;
     std::vector<IndexedDir> dirs;
 };
+
+inline uint64_t FileTimeToU64(const FILETIME& ft) {
+    return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | static_cast<uint64_t>(ft.dwLowDateTime);
+}
 
 using FnRtlDowncaseUnicodeChar = WCHAR (NTAPI*)(WCHAR);
 
@@ -277,9 +288,20 @@ void AppendSessionLogHeader(const std::wstring& logPath, bool cleanBase, const P
     CloseHandle(h);
 }
 
+struct LayerFileEntry {
+    std::wstring relLower;
+    std::wstring origName;
+    uint32_t flags = 0;
+    uint32_t fileAttributes = 0;
+    uint64_t fileSize = 0;
+    uint64_t creationTime = 0;
+    uint64_t lastAccessTime = 0;
+    uint64_t lastWriteTime = 0;
+};
+
 struct LayerScanResult {
-    std::vector<std::pair<std::wstring, uint32_t>> files; // (relLower, flags)
-    std::vector<std::wstring> dirs;                       // relDirLower (including L"")
+    std::vector<LayerFileEntry> files;
+    std::vector<std::wstring> dirs; // relDirLower (including L"")
 };
 
 void WalkLayerDirFlat(const std::wstring& physDir, const std::wstring& relLowerPrefix,
@@ -301,7 +323,16 @@ void WalkLayerDirFlat(const std::wstring& physDir, const std::wstring& relLowerP
         std::wstring childRelLower = relLowerPrefix.empty() ? nameLow : (relLowerPrefix + L"\\" + nameLow);
         bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 
-        out.files.emplace_back(childRelLower, isDir ? stratum::INDEX_FLAG_IS_DIR : 0u);
+        LayerFileEntry ent;
+        ent.relLower       = childRelLower;
+        ent.origName       = name;
+        ent.flags          = isDir ? stratum::INDEX_FLAG_IS_DIR : 0u;
+        ent.fileAttributes = fd.dwFileAttributes;
+        ent.fileSize       = isDir ? 0ULL : ((static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | static_cast<uint64_t>(fd.nFileSizeLow));
+        ent.creationTime   = FileTimeToU64(fd.ftCreationTime);
+        ent.lastAccessTime = FileTimeToU64(fd.ftLastAccessTime);
+        ent.lastWriteTime  = FileTimeToU64(fd.ftLastWriteTime);
+        out.files.push_back(std::move(ent));
 
         if (isDir) {
             WalkLayerDirFlat(physDir + L"\\" + name, childRelLower, out);
@@ -348,7 +379,17 @@ RootIndexData BuildRootIndex(const RootSpec& root) {
         estDirs  += perLayer[i].dirs.size() / 4;
     }
 
-    std::unordered_map<std::wstring, std::pair<uint32_t, uint32_t>> fileMap;
+    struct MapFileVal {
+        std::wstring origName;
+        uint32_t winningLayer = 0;
+        uint32_t flags = 0;
+        uint32_t fileAttributes = 0;
+        uint64_t fileSize = 0;
+        uint64_t creationTime = 0;
+        uint64_t lastAccessTime = 0;
+        uint64_t lastWriteTime = 0;
+    };
+    std::unordered_map<std::wstring, MapFileVal> fileMap;
     std::unordered_map<std::wstring, std::vector<uint32_t>> dirMap;
     fileMap.reserve(estFiles);
     dirMap.reserve(estDirs);
@@ -361,7 +402,19 @@ RootIndexData BuildRootIndex(const RootSpec& root) {
             if (refs.empty() || refs.back() != i) refs.push_back(i);
         }
         for (auto& f : lr.files) {
-            fileMap.try_emplace(std::move(f.first), i, f.second);
+            auto it = fileMap.find(f.relLower);
+            if (it == fileMap.end()) {
+                MapFileVal mv;
+                mv.origName       = std::move(f.origName);
+                mv.winningLayer   = i;
+                mv.flags          = f.flags;
+                mv.fileAttributes = f.fileAttributes;
+                mv.fileSize       = f.fileSize;
+                mv.creationTime   = f.creationTime;
+                mv.lastAccessTime = f.lastAccessTime;
+                mv.lastWriteTime  = f.lastWriteTime;
+                fileMap.emplace(std::move(f.relLower), std::move(mv));
+            }
         }
         lr.dirs.clear();
         lr.files.clear();
@@ -369,39 +422,78 @@ RootIndexData BuildRootIndex(const RootSpec& root) {
 
     // Inject explicit virtual whiteouts (hide=<relPath>) so StratumVFS_x64.dll hides them across all layers & base dir!
     for (const auto& hr : root.hiddenRelLower) {
-        fileMap[hr] = { 0xFFFFFFFFu, stratum::INDEX_FLAG_WHITEOUT };
+        MapFileVal mv;
+        mv.winningLayer = 0xFFFFFFFFu;
+        mv.flags = stratum::INDEX_FLAG_WHITEOUT;
+        fileMap[hr] = std::move(mv);
     }
 
     out.files.reserve(fileMap.size());
     for (auto& kv : fileMap) {
-        out.files.push_back(IndexedFile{ std::move(kv.first), kv.second.first, kv.second.second });
+        IndexedFile inf;
+        inf.relLower       = kv.first;
+        inf.origName       = std::move(kv.second.origName);
+        inf.winningLayer   = kv.second.winningLayer;
+        inf.flags          = kv.second.flags;
+        inf.fileAttributes = kv.second.fileAttributes;
+        inf.fileSize       = kv.second.fileSize;
+        inf.creationTime   = kv.second.creationTime;
+        inf.lastAccessTime = kv.second.lastAccessTime;
+        inf.lastWriteTime  = kv.second.lastWriteTime;
+        out.files.push_back(std::move(inf));
     }
     std::sort(out.files.begin(), out.files.end(),
               [](const IndexedFile& a, const IndexedFile& b) { return a.relLower < b.relLower; });
 
     out.dirs.reserve(dirMap.size());
     for (auto& kv : dirMap) {
-        out.dirs.push_back(IndexedDir{ std::move(kv.first), std::move(kv.second) });
+        IndexedDir id;
+        id.relLower  = kv.first;
+        id.layerRefs = std::move(kv.second);
+        out.dirs.push_back(std::move(id));
     }
     std::sort(out.dirs.begin(), out.dirs.end(),
               [](const IndexedDir& a, const IndexedDir& b) { return a.relLower < b.relLower; });
 
+    // SHM v3: Precompute direct child file indices for every virtual directory (enables 0-syscall NtQueryDirectoryFile across 4,000+ layers!)
+    if (!out.dirs.empty()) {
+        std::unordered_map<std::wstring, uint32_t> dirIdxByRel;
+        dirIdxByRel.reserve(out.dirs.size() * 2);
+        for (uint32_t di = 0; di < static_cast<uint32_t>(out.dirs.size()); ++di) {
+            dirIdxByRel.emplace(out.dirs[di].relLower, di);
+        }
+        for (uint32_t fi = 0; fi < static_cast<uint32_t>(out.files.size()); ++fi) {
+            const auto& f = out.files[fi];
+            if ((f.flags & stratum::INDEX_FLAG_WHITEOUT) != 0) continue;
+            size_t sl = f.relLower.rfind(L'\\');
+            std::wstring parentRel = (sl == std::wstring::npos) ? L"" : f.relLower.substr(0, sl);
+            auto dit = dirIdxByRel.find(parentRel);
+            if (dit != dirIdxByRel.end()) {
+                out.dirs[dit->second].childFileRefs.push_back(fi);
+            }
+        }
+    }
+
     return out;
 }
 
-std::vector<uint8_t> SerializeShmV2(const std::vector<RootSpec>& roots,
+std::vector<uint8_t> SerializeShmV3(const std::vector<RootSpec>& roots,
                                     const std::vector<RootIndexData>& indices,
                                     bool verbose) {
     uint32_t totalLayers = 0;
     uint32_t totalFiles = 0;
     uint32_t totalDirs = 0;
     uint32_t totalDirRefs = 0;
+    uint32_t totalChildRefs = 0;
 
     for (size_t i = 0; i < roots.size(); ++i) {
         totalLayers += static_cast<uint32_t>(roots[i].layers.size());
         totalFiles += static_cast<uint32_t>(indices[i].files.size());
         totalDirs += static_cast<uint32_t>(indices[i].dirs.size());
-        for (const auto& d : indices[i].dirs) totalDirRefs += static_cast<uint32_t>(d.layerRefs.size());
+        for (const auto& d : indices[i].dirs) {
+            totalDirRefs += static_cast<uint32_t>(d.layerRefs.size());
+            totalChildRefs += static_cast<uint32_t>(d.childFileRefs.size());
+        }
     }
 
     size_t fixedSize = sizeof(stratum::ShmHeader)
@@ -409,14 +501,22 @@ std::vector<uint8_t> SerializeShmV2(const std::vector<RootSpec>& roots,
                      + totalLayers * sizeof(stratum::ShmLayerEntry)
                      + totalFiles * sizeof(stratum::ShmIndexFileEntry)
                      + totalDirs * sizeof(stratum::ShmIndexDirEntry)
-                     + totalDirRefs * sizeof(uint32_t);
+                     + totalDirRefs * sizeof(uint32_t)
+                     + totalChildRefs * sizeof(uint32_t);
 
     size_t strPoolBytes = 0;
     for (size_t i = 0; i < roots.size(); ++i) {
         strPoolBytes += (roots[i].virtualRoot.size() + 1) * sizeof(wchar_t);
         strPoolBytes += (roots[i].overwrite.size() + 1) * sizeof(wchar_t);
         for (const auto& lp : roots[i].layers) strPoolBytes += (lp.size() + 1) * sizeof(wchar_t);
-        for (const auto& f : indices[i].files) strPoolBytes += (f.relLower.size() + 1) * sizeof(wchar_t);
+        for (const auto& f : indices[i].files) {
+            strPoolBytes += (f.relLower.size() + 1) * sizeof(wchar_t);
+            size_t sl = f.relLower.rfind(L'\\');
+            size_t basePos = (sl == std::wstring::npos) ? 0 : (sl + 1);
+            if (!f.origName.empty() && f.relLower.compare(basePos, f.relLower.size() - basePos, f.origName) != 0) {
+                strPoolBytes += (f.origName.size() + 1) * sizeof(wchar_t);
+            }
+        }
         for (const auto& d : indices[i].dirs)  strPoolBytes += (d.relLower.size() + 1) * sizeof(wchar_t);
     }
 
@@ -437,11 +537,13 @@ std::vector<uint8_t> SerializeShmV2(const std::vector<RootSpec>& roots,
     std::vector<stratum::ShmIndexFileEntry> fEntries;
     std::vector<stratum::ShmIndexDirEntry> dEntries;
     std::vector<uint32_t> dRefs;
+    std::vector<uint32_t> cRefs;
 
     lEntries.reserve(totalLayers);
     fEntries.reserve(totalFiles);
     dEntries.reserve(totalDirs);
     dRefs.reserve(totalDirRefs);
+    cRefs.reserve(totalChildRefs);
 
     for (size_t i = 0; i < roots.size(); ++i) {
         const auto& r = roots[i];
@@ -466,8 +568,23 @@ std::vector<uint8_t> SerializeShmV2(const std::vector<RootSpec>& roots,
         for (const auto& f : idx.files) {
             stratum::ShmIndexFileEntry fe{};
             appendStr(f.relLower, fe.relPathOffset, fe.relPathChars);
+            size_t sl = f.relLower.rfind(L'\\');
+            size_t basePos = (sl == std::wstring::npos) ? 0 : (sl + 1);
+            if (f.origName.empty() || f.relLower.compare(basePos, f.relLower.size() - basePos, f.origName) == 0) {
+                // Zero-byte suffix aliasing: origName is identical to lowercase suffix of relPathLower!
+                fe.origNameOffset = fe.relPathOffset + static_cast<uint32_t>(basePos * sizeof(wchar_t));
+                fe.origNameChars  = static_cast<uint32_t>(f.relLower.size() - basePos);
+            } else {
+                appendStr(f.origName, fe.origNameOffset, fe.origNameChars);
+            }
             fe.winningLayerIndex = f.winningLayer;
-            fe.flags = f.flags;
+            fe.flags             = f.flags;
+            fe.fileAttributes    = f.fileAttributes;
+            fe.reserved0         = 0;
+            fe.fileSize          = f.fileSize;
+            fe.creationTime      = f.creationTime;
+            fe.lastAccessTime    = f.lastAccessTime;
+            fe.lastWriteTime     = f.lastWriteTime;
             fEntries.push_back(fe);
         }
         for (const auto& d : idx.dirs) {
@@ -475,8 +592,11 @@ std::vector<uint8_t> SerializeShmV2(const std::vector<RootSpec>& roots,
             appendStr(d.relLower, de.relDirOffset, de.relDirChars);
             de.firstLayerRef = static_cast<uint32_t>(dRefs.size());
             de.layerRefCount = static_cast<uint32_t>(d.layerRefs.size());
+            de.firstChildRef = static_cast<uint32_t>(cRefs.size());
+            de.childRefCount = static_cast<uint32_t>(d.childFileRefs.size());
             dEntries.push_back(de);
-            for (uint32_t ref : d.layerRefs) dRefs.push_back(ref);
+            for (uint32_t ref : d.layerRefs)     dRefs.push_back(ref);
+            for (uint32_t ref : d.childFileRefs) cRefs.push_back(ref);
         }
     }
 
@@ -489,8 +609,8 @@ std::vector<uint8_t> SerializeShmV2(const std::vector<RootSpec>& roots,
     hdr.fileIndexCount = static_cast<uint32_t>(fEntries.size());
     hdr.dirIndexCount = static_cast<uint32_t>(dEntries.size());
     hdr.dirLayerRefCount = static_cast<uint32_t>(dRefs.size());
+    hdr.dirChildRefCount = static_cast<uint32_t>(cRefs.size());
     hdr.totalBytes = static_cast<uint32_t>(buf.size());
-    hdr.reserved = 0;
 
     size_t off = 0;
     auto writeSection = [&](const void* data, size_t bytes) {
@@ -503,7 +623,140 @@ std::vector<uint8_t> SerializeShmV2(const std::vector<RootSpec>& roots,
     writeSection(fEntries.data(), fEntries.size() * sizeof(stratum::ShmIndexFileEntry));
     writeSection(dEntries.data(), dEntries.size() * sizeof(stratum::ShmIndexDirEntry));
     writeSection(dRefs.data(), dRefs.size() * sizeof(uint32_t));
+    writeSection(cRefs.data(), cRefs.size() * sizeof(uint32_t));
     return buf;
+}
+
+// ==================== STRATUM ASYNC HYPER-PREWARM ENGINE ====================
+// Legitimately warms Windows NTFS/Defender FCB cache + OS Standby Page Cache across 12-16 CPU threads
+// in parallel with single-threaded game boot (0 ms launch delay, ZERO antivirus exclusions!).
+int ClassifyBootPrewarmWave(const std::wstring& relLow) {
+    size_t dot = relLow.rfind(L'.');
+    if (dot == std::wstring::npos) return 0;
+    std::wstring_view ext(relLow.data() + dot, relLow.size() - dot);
+    // Wave 1: Plugins, script extenders, native archives (always touched first at boot across all 12 archetypes)
+    if (ext == L".esm" || ext == L".esp" || ext == L".esl" ||
+        ext == L".dll" || ext == L".asi" ||
+        ext == L".bsa" || ext == L".ba2" || ext == L".archive" || ext == L".pak" || ext == L".bin") {
+        return 1;
+    }
+    // Wave 2: Configs, SPID/KID/BOS/OAR/SkyPatcher/TweakXL/BepInEx/SubModule/BG3/RimWorld manifests
+    if (ext == L".ini" || ext == L".json" || ext == L".toml" || ext == L".yaml" || ext == L".yml" ||
+        ext == L".xml" || ext == L".cfg" || ext == L".txt" || ext == L".lsx" || ext == L".mod" ||
+        ext == L".settings" || ext == L".jsonc" || ext == L".seq") {
+        return 2;
+    }
+    // Wave 3: Hot boot scripts, UI SWFs, animations & materials
+    if (ext == L".pex" || ext == L".swf" || ext == L".hkx" || ext == L".tri" || ext == L".bgsm") {
+        return 3;
+    }
+    return 0;
+}
+
+struct PrewarmPlan {
+    std::vector<std::wstring> paths;
+    size_t fromHotset = 0;
+    size_t fromHeuristic = 0;
+};
+
+PrewarmPlan BuildHyperPrewarmPlan(const std::vector<RootSpec>& roots,
+                                  const std::vector<RootIndexData>& indices,
+                                  const std::wstring& hotsetPath) {
+    PrewarmPlan plan;
+    constexpr size_t kMaxPrewarmTotal = 24000;
+    constexpr size_t kMaxHeuristicWave = 16000;
+
+    std::vector<std::vector<uint8_t>> queuedBits(roots.size());
+    for (size_t ri = 0; ri < roots.size(); ++ri) {
+        queuedBits[ri].assign(indices[ri].files.size(), 0);
+    }
+
+    auto findFileIdx = [&](size_t ri, const std::wstring& relLow) -> int64_t {
+        const auto& vec = indices[ri].files;
+        auto it = std::lower_bound(vec.begin(), vec.end(), relLow,
+                                   [](const IndexedFile& a, const std::wstring& key) { return a.relLower < key; });
+        if (it != vec.end() && it->relLower == relLow) {
+            return static_cast<int64_t>(it - vec.begin());
+        }
+        return -1;
+    };
+
+    // Tier 0: Self-learned exact Boot Working Set from previous launch of this profile (in exact boot access order!)
+    std::string hsRaw;
+    if (!hotsetPath.empty() && ReadFileUtf8WidePath(hotsetPath, hsRaw)) {
+        std::istringstream iss(hsRaw);
+        std::string line;
+        while (std::getline(iss, line) && plan.paths.size() < kMaxPrewarmTotal) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+            if (line.empty() || line[0] == '#') continue;
+            std::wstring relLow = Utf8ToWide(line);
+            if (relLow.empty()) continue;
+            for (size_t ri = 0; ri < roots.size(); ++ri) {
+                if (roots[ri].isolateBase || indices[ri].files.empty()) continue;
+                int64_t fi = findFileIdx(ri, relLow);
+                if (fi >= 0) {
+                    const auto& f = indices[ri].files[static_cast<size_t>(fi)];
+                    if ((f.flags & (stratum::INDEX_FLAG_IS_DIR | stratum::INDEX_FLAG_WHITEOUT)) == 0 &&
+                        f.winningLayer < roots[ri].layers.size() &&
+                        queuedBits[ri][static_cast<size_t>(fi)] == 0) {
+                        queuedBits[ri][static_cast<size_t>(fi)] = 1;
+                        plan.paths.push_back(roots[ri].layers[f.winningLayer] + L"\\" + f.relLower);
+                        ++plan.fromHotset;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    // Tier 1: Universal Multi-Engine Boot Wave (covers 1st launch before hotset exists, AND any newly added mods!)
+    std::vector<std::wstring> wave1, wave2, wave3;
+    for (size_t ri = 0; ri < roots.size(); ++ri) {
+        if (roots[ri].isolateBase) continue;
+        const auto& r = roots[ri];
+        const auto& files = indices[ri].files;
+        for (size_t fi = 0; fi < files.size(); ++fi) {
+            if (queuedBits[ri][fi]) continue;
+            const auto& f = files[fi];
+            if ((f.flags & (stratum::INDEX_FLAG_IS_DIR | stratum::INDEX_FLAG_WHITEOUT)) != 0) continue;
+            if (f.winningLayer >= r.layers.size()) continue;
+            int w = ClassifyBootPrewarmWave(f.relLower);
+            if (w == 1)      wave1.push_back(r.layers[f.winningLayer] + L"\\" + f.relLower);
+            else if (w == 2) wave2.push_back(r.layers[f.winningLayer] + L"\\" + f.relLower);
+            else if (w == 3 && wave3.size() < 8000) wave3.push_back(r.layers[f.winningLayer] + L"\\" + f.relLower);
+        }
+        // Also warm top-level Base Data archives/plugins (e.g. Skyrim.esm, Fallout4 - Main.ba2)
+        if (!r.virtualRoot.empty()) {
+            WIN32_FIND_DATAW fd{};
+            HANDLE h = FindFirstFileExW((r.virtualRoot + L"\\*").c_str(), FindExInfoBasic, &fd,
+                                        FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+            if (h != INVALID_HANDLE_VALUE) {
+                do {
+                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+                    std::wstring nm = fd.cFileName;
+                    if (ClassifyBootPrewarmWave(ToLowerW(nm)) == 1) {
+                        wave1.push_back(r.virtualRoot + L"\\" + nm);
+                    }
+                } while (FindNextFileW(h, &fd));
+                FindClose(h);
+            }
+        }
+    }
+
+    auto appendWave = [&](std::vector<std::wstring>& src) {
+        for (auto& p : src) {
+            if (plan.paths.size() >= kMaxPrewarmTotal || plan.fromHeuristic >= kMaxHeuristicWave) break;
+            plan.paths.push_back(std::move(p));
+            ++plan.fromHeuristic;
+        }
+    };
+    appendWave(wave1);
+    appendWave(wave2);
+    // Only include Wave 3 (pex/swf/hkx) when we don't already have a large learned hotset
+    if (plan.fromHotset < 2000) {
+        appendWave(wave3);
+    }
+    return plan;
 }
 
 bool InjectDll(HANDLE hProc, const std::wstring& dllPath) {
@@ -903,6 +1156,7 @@ int wmain(int argc, wchar_t** argv) {
     bool waitTree = false;
     bool cleanBase = false;
     bool lockBorderless = false;
+    bool prewarmEnabled = true;
     std::wstring customCwd;
     std::wstring customLog;
     std::wstring steamAppId;
@@ -918,6 +1172,9 @@ int wmain(int argc, wchar_t** argv) {
             ++argIdx;
         } else if (flag == L"--clean-base") {
             cleanBase = true;
+            ++argIdx;
+        } else if (flag == L"--no-prewarm") {
+            prewarmEnabled = false;
             ++argIdx;
         } else if (flag == L"--lock-borderless") {
             lockBorderless = true;
@@ -938,7 +1195,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (argc - argIdx < 3) {
-        std::wcerr << L"Usage: StratumRun.exe [--quiet] [--wait-tree] [--clean-base] [--lock-borderless] [--steam-appid <id>] [--cwd <dir>] [--log <file>] "
+        std::wcerr << L"Usage: StratumRun.exe [--quiet] [--wait-tree] [--clean-base] [--no-prewarm] [--lock-borderless] [--steam-appid <id>] [--cwd <dir>] [--log <file>] "
                    << L"<profile.stratum> <StratumVFS_x64.dll> <target.exe> [args...]\n";
         return 2;
     }
@@ -1057,10 +1314,19 @@ int wmain(int argc, wchar_t** argv) {
     auto t1 = std::chrono::steady_clock::now();
     double indexMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
 
-    std::vector<uint8_t> shmData = SerializeShmV2(roots, indices, verboseLog);
+    std::vector<uint8_t> shmData = SerializeShmV3(roots, indices, verboseLog);
     std::wcout << L"[StratumRun] Indexed " << totalLayers << L" layers, " << totalFiles
                << L" virtual entries, " << totalDirs << L" dirs in " << indexMs
-               << L" ms (SHM=" << (shmData.size() / 1024) << L" KB)\n";
+               << L" ms (SHM v3=" << (shmData.size() / 1024) << L" KB)\n";
+
+    std::wstring hotsetPath = profilePath + L".hotset.idx";
+    PrewarmPlan prewarmPlan;
+    if (prewarmEnabled && totalFiles >= 200) {
+        prewarmPlan = BuildHyperPrewarmPlan(roots, indices, hotsetPath);
+    }
+    // Release host index memory immediately now that SHM v3 + PrewarmPlan are built
+    indices.clear();
+    indices.shrink_to_fit();
 
     wchar_t fullDll[MAX_PATH]{};
     GetFullPathNameW(dllPath.c_str(), MAX_PATH, fullDll, nullptr);
@@ -1083,9 +1349,12 @@ int wmain(int argc, wchar_t** argv) {
         return 4;
     }
     std::memcpy(view, shmData.data(), shmData.size());
+    shmData.clear();
+    shmData.shrink_to_fit();
 
     SetEnvironmentVariableW(stratum::ENV_SHM_NAME, shmName);
     SetEnvironmentVariableW(stratum::ENV_DLL_PATH, fullDll);
+    SetEnvironmentVariableW(stratum::ENV_HOTSET_PATH, hotsetPath.c_str());
     std::wstring effectiveLog;
     if (!customLog.empty()) {
         effectiveLog = customLog;
@@ -1182,7 +1451,56 @@ int wmain(int argc, wchar_t** argv) {
         lockWatcherThread = std::thread(RunBorderlessLockLoop, hJob, rootPid, effectiveLog, &stopLockWatcher);
     }
 
+    // Launch game immediately (0 ms delay!), then fire Async Hyper-Prewarm across 12-16 background threads
+    // so multi-core Windows Defender FCB cache + OS Standby RAM warm 11x faster ahead of single-threaded game boot!
     ResumeThread(pi.hThread);
+
+    std::atomic<bool> stopPrewarm{ false };
+    std::thread prewarmSupervisor;
+    if (!prewarmPlan.paths.empty()) {
+        prewarmSupervisor = std::thread([plan = std::move(prewarmPlan), effectiveLog, &stopPrewarm]() {
+            ULONGLONG pwStart = GetTickCount64();
+            size_t hw = std::thread::hardware_concurrency();
+            size_t workers = std::min<size_t>(std::max<size_t>(8, hw ? hw * 2 : 12), 16);
+            if (workers > plan.paths.size()) workers = plan.paths.size();
+
+            std::atomic<size_t> nextIdx{ 0 };
+            std::atomic<size_t> warmed{ 0 };
+            std::vector<std::thread> pool;
+            pool.reserve(workers);
+            for (size_t w = 0; w < workers; ++w) {
+                pool.emplace_back([&]() {
+                    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                    char buf[4096];
+                    while (!stopPrewarm.load(std::memory_order_relaxed)) {
+                        size_t i = nextIdx.fetch_add(1, std::memory_order_relaxed);
+                        if (i >= plan.paths.size()) break;
+                        if ((i & 255u) == 0u && (GetTickCount64() - pwStart) > 25000ULL) break;
+                        HANDLE hf = CreateFileW(plan.paths[i].c_str(), GENERIC_READ,
+                                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                                nullptr, OPEN_EXISTING,
+                                                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+                        if (hf != INVALID_HANDLE_VALUE) {
+                            DWORD rd = 0;
+                            ReadFile(hf, buf, sizeof(buf), &rd, nullptr);
+                            CloseHandle(hf);
+                            warmed.fetch_add(1, std::memory_order_relaxed);
+                        }
+                    }
+                });
+            }
+            for (auto& th : pool) th.join();
+            ULONGLONG pwMs = GetTickCount64() - pwStart;
+            char logBuf[256];
+            int n = std::snprintf(logBuf, sizeof(logBuf),
+                                  "[STRATUM_PREWARM] hotset=%zu wave=%zu queued=%zu warmed=%zu threads=%zu elapsedMs=%llu\r\n",
+                                  plan.fromHotset, plan.fromHeuristic, plan.paths.size(),
+                                  warmed.load(std::memory_order_relaxed), workers,
+                                  static_cast<unsigned long long>(pwMs));
+            if (n > 0) AppendLogLineSimple(effectiveLog, std::string(logBuf, static_cast<size_t>(n)));
+        });
+    }
+
     WaitForSingleObject(pi.hProcess, INFINITE);
 
     DWORD targetExit = 0;
@@ -1199,6 +1517,10 @@ int wmain(int argc, wchar_t** argv) {
         }
     }
 
+    if (prewarmSupervisor.joinable()) {
+        stopPrewarm.store(true, std::memory_order_release);
+        prewarmSupervisor.join();
+    }
     if (lockWatcherThread.joinable()) {
         stopLockWatcher.store(true, std::memory_order_release);
         lockWatcherThread.join();

@@ -9,8 +9,10 @@
 #include "../../core/engines/runtime_guard.h"
 #include "../../core/engines/engine_doctor.h"
 #include "../../core/engines/turbo_archive.h"
+#include "../../core/engines/conflict_patcher.h"
 #include "../../core/engines/migrator.h"
 #include "../../core/config/config_overlay.h"
+#include "../../core/config/tweak_studio.h"
 #include "../../core/nexus/nexus_client.h"
 #include "../../core/nexus/collection_autopilot.h"
 #include "../../core/nexus/wabbajack_importer.h"
@@ -1097,7 +1099,17 @@ bool ParseStratumProfileSummary(const std::wstring& stratumFile, const std::wstr
             }
         }
     }
-    if (pi.gameDir.empty()) pi.gameDir = pi.dataDir;
+    if (pi.gameDir.empty()) {
+        if (!mountRelLow.empty() && !pi.dataDir.empty()) {
+            std::wstring suffix = L"\\" + Utf8ToWide(mountRelLow);
+            for (wchar_t& c : suffix) if (c == L'/') c = L'\\';
+            std::wstring dataLow = ToLowerW(pi.dataDir);
+            if (dataLow.size() > suffix.size() && dataLow.ends_with(suffix)) {
+                pi.gameDir = pi.dataDir.substr(0, pi.dataDir.size() - suffix.size());
+            }
+        }
+        if (pi.gameDir.empty()) pi.gameDir = pi.dataDir;
+    }
 
     // Derive exact per-profile directory when overwrite sits under <profileDir>\overwrite\...
     if (!pi.overwriteData.empty()) {
@@ -1569,50 +1581,30 @@ static bool SaveCustomVfsTools(const std::wstring& profileDir, const std::vector
     return WriteUtf8File(profileDir + L"\\stratum_tools.json", SerializeJson(arr, 2));
 }
 
-static std::vector<VfsToolEntry> DiscoverProfileVfsTools(const ProfileInfo& pi,
+static std::vector<VfsToolEntry> DiscoverProfileVfsTools(const std::wstring& wsRoot,
+                                                         const ProfileInfo& pi,
                                                          const std::shared_ptr<const CachedProfileScan>& scanPtr) {
     std::vector<VfsToolEntry> out = LoadCustomVfsTools(pi.profileDir);
     std::set<std::wstring> seenExeLow;
     for (const auto& t : out) seenExeLow.insert(ToLowerW(Utf8ToWide(t.exePath)));
 
-    struct KnownTool {
-        const wchar_t* exeLow;
-        const char* displayName;
-        const char* category;
-        const char* defaultArgs;
-    };
-    static const KnownTool kKnown[] = {
-        { L"fo4edit.exe",                            "FO4Edit",                 "xEdit",     "" },
-        { L"fo4edit64.exe",                          "FO4Edit (64-bit)",        "xEdit",     "" },
-        { L"sseedit.exe",                            "SSEEdit",                 "xEdit",     "" },
-        { L"sseedit64.exe",                          "SSEEdit (64-bit)",        "xEdit",     "" },
-        { L"xtesedit64.exe",                         "xTESEdit (64-bit)",       "xEdit",     "" },
-        { L"xedit64.exe",                            "xEdit (64-bit)",          "xEdit",     "" },
-        { L"sf1edit64.exe",                          "SF1Edit (64-bit)",        "xEdit",     "" },
-        { L"fnvedit.exe",                            "FNVEdit",                 "xEdit",     "" },
-        { L"bodyslide x64.exe",                      "BodySlide x64",           "BodySlide", "" },
-        { L"bodyslide.exe",                          "BodySlide",               "BodySlide", "" },
-        { L"outfitstudio x64.exe",                   "Outfit Studio x64",       "BodySlide", "" },
-        { L"pandora behaviour engine+.exe",          "Pandora Behaviour Engine+","Animation","" },
-        { L"nemesis unlimited behavior engine.exe",  "Nemesis Behavior Engine", "Animation", "" },
-        { L"dyndolodx64.exe",                        "DynDOLOD x64",            "LOD",       "" },
-        { L"texgenx64.exe",                          "TexGen x64",              "LOD",       "" },
-        { L"xlodgenx64.exe",                         "xLODGen x64",             "LOD",       "" },
-        { L"sselodgenx64.exe",                       "SSELODGen x64",           "LOD",       "" },
-        { L"synthesis.exe",                          "Synthesis Patcher",       "Patcher",   "" },
-        { L"creationkit.exe",                        "Creation Kit",            "Official",  "" },
-        { L"wrye bash.exe",                          "Wrye Bash",               "Utility",   "" },
-        { L"bethini.exe",                            "BethINI",                 "Config",    "" }
-    };
-
-    auto matchKnown = [&](const std::wstring& fileNameLow) -> const KnownTool* {
-        for (const auto& k : kKnown) {
-            if (fileNameLow == k.exeLow) return &k;
+    // Multi-Engine First: load known tools dynamically from the active game's archetype + engines/catalog.json!
+    auto adapter = stratum::engines::CreateAdapterById(pi.engineId, wsRoot);
+    std::vector<stratum::engines::EngineToolHint> known = adapter ? adapter->KnownTools() : std::vector<stratum::engines::EngineToolHint>{};
+    std::unordered_map<std::wstring, stratum::engines::EngineToolHint> knownByExe;
+    for (const auto& k : known) {
+        std::wstring exW = ToLowerW(Utf8ToWide(k.exeLow));
+        if (!exW.empty() && knownByExe.find(exW) == knownByExe.end()) {
+            knownByExe.emplace(std::move(exW), k);
         }
-        return nullptr;
+    }
+
+    auto matchKnown = [&](const std::wstring& fileNameLow) -> const stratum::engines::EngineToolHint* {
+        auto it = knownByExe.find(fileNameLow);
+        return (it != knownByExe.end()) ? &it->second : nullptr;
     };
 
-    auto tryAdd = [&](const std::wstring& fullPath, const KnownTool& kt) {
+    auto tryAdd = [&](const std::wstring& fullPath, const stratum::engines::EngineToolHint& kt) {
         std::wstring low = ToLowerW(fullPath);
         if (!seenExeLow.insert(low).second) return;
         DWORD attr = GetFileAttributesW(ToLongPathW(fullPath).c_str());
@@ -1655,10 +1647,24 @@ static std::vector<VfsToolEntry> DiscoverProfileVfsTools(const ProfileInfo& pi,
         FindClose(h);
     };
     scanRoot(pi.gameDir, 0);
-    if (!pi.dataDir.empty() && ToLowerW(pi.dataDir).ends_with(L"\\data")) {
-        std::wstring parentGame = ParentDirW(pi.dataDir);
-        if (!parentGame.empty() && _wcsicmp(parentGame.c_str(), pi.gameDir.c_str()) != 0) {
-            scanRoot(parentGame, 0);
+    if (!pi.dataDir.empty()) {
+        std::wstring dataLow = ToLowerW(pi.dataDir);
+        std::wstring mountRel = adapter ? Utf8ToWide(adapter->ModsMountRelative()) : L"Data";
+        for (wchar_t& c : mountRel) {
+            if (c == L'/') c = L'\\';
+            else if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+        }
+        if (!mountRel.empty()) {
+            std::wstring suffix = L"\\" + mountRel;
+            if (dataLow.size() > suffix.size() && dataLow.ends_with(suffix)) {
+                std::wstring parentGame = pi.dataDir.substr(0, pi.dataDir.size() - suffix.size());
+                if (!parentGame.empty() && _wcsicmp(parentGame.c_str(), pi.gameDir.c_str()) != 0) {
+                    scanRoot(parentGame, 0);
+                }
+            }
+        }
+        if (_wcsicmp(pi.dataDir.c_str(), pi.gameDir.c_str()) != 0) {
+            scanRoot(pi.dataDir, 0);
         }
     }
     scanRoot(pi.profileDir + L"\\tools", 0);
@@ -2210,12 +2216,30 @@ bool IsStratumRunProcessAlive(DWORD& outPid) {
     return outPid != 0;
 }
 
-bool PollRunningGameProcess(DWORD& outPid, uint64_t& outRamMB, std::string& outExe) {
+bool PollRunningGameProcess(const std::wstring& wsRoot, DWORD& outPid, uint64_t& outRamMB, std::string& outExe) {
     outPid = 0; outRamMB = 0; outExe.clear();
     static std::mutex s_pollMu;
     static DWORD s_cachedPid = 0;
     static std::string s_cachedExe;
     static std::chrono::steady_clock::time_point s_lastFullScan{};
+    static std::vector<std::wstring> s_knownExes;
+    {
+        std::lock_guard<std::mutex> lk(s_pollMu);
+        if (s_knownExes.empty()) {
+            std::set<std::wstring> uniq;
+            auto adapters = stratum::engines::CreateAllAdapters(wsRoot);
+            for (const auto& ad : adapters) {
+                for (const auto& pn : ad->ProcessNames()) {
+                    if (pn.empty()) continue;
+                    std::wstring w = ToLowerW(Utf8ToWide(pn));
+                    if (uniq.insert(w).second) s_knownExes.push_back(std::move(w));
+                }
+            }
+            for (const wchar_t* extra : { L"bannerlord.blse.launcherex.exe", L"bannerlord.native.exe" }) {
+                if (uniq.insert(extra).second) s_knownExes.push_back(extra);
+            }
+        }
+    }
 
     // O(1) zero-snapshot fast-path when a game PID is already tracked (0% CPU overhead during gameplay!)
     {
@@ -2263,14 +2287,6 @@ bool PollRunningGameProcess(DWORD& outPid, uint64_t& outRamMB, std::string& outE
         s_lastFullScan = now;
     }
 
-    static const wchar_t* kGameExes[] = {
-        L"Fallout4.exe", L"SkyrimSE.exe", L"Cyberpunk2077.exe",
-        L"bg3_dx11.exe", L"bg3.exe", L"Starfield.exe",
-        L"FalloutNV.exe", L"witcher3.exe", L"Stalker2-Win64-Shipping.exe",
-        L"Stardew Valley.exe", L"Bannerlord.exe", L"Bannerlord.BLSE.Standalone.exe",
-        L"Bannerlord.BLSE.LauncherEx.exe", L"Bannerlord.Native.exe", L"OblivionRemastered-Win64-Shipping.exe",
-        L"HogwartsLegacy.exe", L"KingdomCome.exe", L"eldenring.exe"
-    };
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return false;
     PROCESSENTRY32W pe{};
@@ -2278,8 +2294,9 @@ bool PollRunningGameProcess(DWORD& outPid, uint64_t& outRamMB, std::string& outE
     if (Process32FirstW(snap, &pe)) {
         do {
             bool match = false;
-            for (const wchar_t* cand : kGameExes) {
-                if (_wcsicmp(pe.szExeFile, cand) == 0) { match = true; break; }
+            std::wstring exeLow = ToLowerW(pe.szExeFile);
+            for (const auto& cand : s_knownExes) {
+                if (exeLow == cand) { match = true; break; }
             }
             if (match) {
                 outPid = pe.th32ProcessID;
@@ -4967,7 +4984,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         DWORD fPid = 0;
         uint64_t fRam = 0;
         std::string fExe;
-        bool fo4Alive = PollRunningGameProcess(fPid, fRam, fExe);
+        bool fo4Alive = PollRunningGameProcess(workspaceRoot_, fPid, fRam, fExe);
 
         JsonValue::Object resp;
         {
@@ -5464,6 +5481,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             o["displayName"]         = g.displayName;
             o["shortTag"]            = g.shortTag;
             o["engineFamily"]        = g.engineFamily;
+            o["archetype"]           = g.archetype;
             o["loadOrderFormat"]     = g.loadOrderFormat;
             o["modsMountRel"]        = g.modsMountRel;
             o["steamAppId"]          = static_cast<uint64_t>(g.steamAppId);
@@ -5992,7 +6010,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             return;
         }
         auto scan = GetOrScanProfile(pi);
-        auto tools = DiscoverProfileVfsTools(pi, scan);
+        auto tools = DiscoverProfileVfsTools(workspaceRoot_, pi, scan);
         JsonValue::Array arr;
         for (const auto& t : tools) {
             JsonValue::Object o;
@@ -6148,7 +6166,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         }
         if (!toolId.empty()) {
             auto scan = GetOrScanProfile(pi);
-            auto allTools = DiscoverProfileVfsTools(pi, scan);
+            auto allTools = DiscoverProfileVfsTools(workspaceRoot_, pi, scan);
             for (const auto& t : allTools) {
                 if (t.id == toolId) {
                     if (exePath.empty()) exePath = t.exePath;
@@ -6312,6 +6330,250 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["exePath"]  = exePath;
         resp["pid"]      = static_cast<uint64_t>(runPidCopy);
         SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    // ==================== V1.4.0: STRATUM TWEAK STUDIO (BUILT-IN UNIVERSAL BETHINI FOR ALL ENGINES) ====================
+    if (path == "/api/tweaks/schema" && method == "GET") {
+        ProfileInfo pi;
+        if (!FindProfileById(workspaceRoot_, query["profileId"], pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        auto adapter = stratum::engines::CreateAdapterById(pi.engineId, workspaceRoot_);
+        stratum::config::TweakTargetContext tctx;
+        tctx.workspaceRoot     = workspaceRoot_;
+        tctx.profileDir        = pi.profileDir;
+        tctx.docsProfileDir    = pi.docsProfileDir;
+        tctx.appDataProfileDir = pi.appDataProfileDir;
+        tctx.overwriteRoot     = pi.profileDir + L"\\overwrite\\Root";
+        tctx.engineId          = pi.engineId;
+        tctx.archetype         = adapter ? adapter->Archetype() : "generic";
+        tctx.tweakProfile      = adapter ? adapter->TweakProfile() : "generic";
+
+        std::string outJson, outErr;
+        if (!stratum::config::BuildTweakStudioStateJson(tctx, outJson, outErr)) {
+            JsonValue::Object er;
+            er["ok"] = false;
+            er["error"] = outErr.empty() ? "tweak_schema_failed" : outErr;
+            SendHttpResponse(s, 500, "application/json", SerializeJson(er, 0));
+            closesocket(s);
+            return;
+        }
+        SendHttpResponse(s, 200, "application/json", outJson);
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/tweaks/apply" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        bool skipSnap   = jb.get("skipSnapshot") && jb.get("skipSnapshot")->asBool();
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+
+        std::map<std::string, std::string> vals;
+        if (auto* vo = jb.get("values"); vo && vo->isObject()) {
+            for (const auto& kv : vo->asObject()) {
+                if (kv.second.isString()) vals[kv.first] = kv.second.asString();
+                else if (kv.second.isBool()) vals[kv.first] = kv.second.asBool() ? "1" : "0";
+                else if (std::holds_alternative<int64_t>(kv.second.data)) vals[kv.first] = std::to_string(std::get<int64_t>(kv.second.data));
+                else if (std::holds_alternative<uint64_t>(kv.second.data)) vals[kv.first] = std::to_string(std::get<uint64_t>(kv.second.data));
+            }
+        }
+        std::string snapId;
+        if (!skipSnap) CreateSnapshot(pi, "Pre-TweakStudio", snapId);
+
+        auto adapter = stratum::engines::CreateAdapterById(pi.engineId, workspaceRoot_);
+        stratum::config::TweakTargetContext tctx;
+        tctx.workspaceRoot     = workspaceRoot_;
+        tctx.profileDir        = pi.profileDir;
+        tctx.docsProfileDir    = pi.docsProfileDir;
+        tctx.appDataProfileDir = pi.appDataProfileDir;
+        tctx.overwriteRoot     = pi.profileDir + L"\\overwrite\\Root";
+        tctx.engineId          = pi.engineId;
+        tctx.archetype         = adapter ? adapter->Archetype() : "generic";
+        tctx.tweakProfile      = adapter ? adapter->TweakProfile() : "generic";
+
+        auto res = stratum::config::ApplyTweakStudioValues(tctx, vals);
+        JsonValue::Object resp;
+        resp["ok"]               = res.ok;
+        resp["appliedKeys"]      = static_cast<uint64_t>(res.appliedKeys);
+        resp["filesModified"]    = static_cast<uint64_t>(res.filesModified);
+        resp["backupSnapshotId"] = snapId;
+        JsonValue::Array tf;
+        for (const auto& f : res.touchedFiles) tf.push_back(f);
+        resp["touchedFiles"] = std::move(tf);
+        if (!res.error.empty()) resp["error"] = res.error;
+        SendHttpResponse(s, res.ok ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/tweaks/revert" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        auto adapter = stratum::engines::CreateAdapterById(pi.engineId, workspaceRoot_);
+        stratum::config::TweakTargetContext tctx;
+        tctx.workspaceRoot     = workspaceRoot_;
+        tctx.profileDir        = pi.profileDir;
+        tctx.docsProfileDir    = pi.docsProfileDir;
+        tctx.appDataProfileDir = pi.appDataProfileDir;
+        tctx.overwriteRoot     = pi.profileDir + L"\\overwrite\\Root";
+        tctx.engineId          = pi.engineId;
+        tctx.archetype         = adapter ? adapter->Archetype() : "generic";
+        tctx.tweakProfile      = adapter ? adapter->TweakProfile() : "generic";
+
+        auto res = stratum::config::RevertTweakStudio(tctx);
+        JsonValue::Object resp;
+        resp["ok"]            = res.ok;
+        resp["filesRestored"] = static_cast<uint64_t>(res.filesRestored);
+        JsonValue::Array rf;
+        for (const auto& f : res.restoredFiles) rf.push_back(f);
+        resp["restoredFiles"] = std::move(rf);
+        if (!res.error.empty()) resp["error"] = res.error;
+        SendHttpResponse(s, res.ok ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    // ==================== V1.4.0: STRATUM NATIVE CONFLICT PATCHER (UNIVERSAL 3-WAY + TES4 LVLI/FLST ESP-FE) ====================
+    auto buildPatcherCtx = [&](const ProfileInfo& pi) {
+        auto adapter = stratum::engines::CreateAdapterById(pi.engineId, workspaceRoot_);
+        stratum::engines::ConflictPatchContext pctx;
+        pctx.profileDir        = pi.profileDir;
+        pctx.profilePath       = pi.profilePath;
+        pctx.dataDir           = pi.dataDir;
+        pctx.overwriteData     = pi.overwriteData;
+        pctx.appDataProfileDir = pi.appDataProfileDir;
+        pctx.engineId          = pi.engineId;
+        pctx.archetype         = adapter ? adapter->Archetype() : "generic";
+        pctx.loadOrderFormat   = adapter ? adapter->LoadOrderFormat() : pi.loadOrderFormat;
+        auto layers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
+        for (const auto& l : layers) {
+            if (!l.enabled) continue;
+            pctx.activeLayersHighToLow.push_back(stratum::engines::PatchLayerInput{
+                BaseNameUtf8(l.path), l.path, l.isFork
+            });
+        }
+        return pctx;
+    };
+
+    auto serializePatchReport = [](const stratum::engines::ConflictPatchReport& rep, const std::string& snapId = "") {
+        JsonValue::Object resp;
+        resp["ok"]                    = rep.ok;
+        resp["patchActive"]           = rep.patchActive;
+        resp["archetype"]             = rep.archetype;
+        resp["patchDir"]              = rep.patchDir;
+        resp["mergedPluginName"]      = rep.mergedPluginName;
+        resp["textConflictsAnalyzed"] = static_cast<uint64_t>(rep.textConflictsAnalyzed);
+        resp["textFilesMerged"]       = static_cast<uint64_t>(rep.textFilesMerged);
+        resp["textKeysRescued"]       = static_cast<uint64_t>(rep.textKeysRescued);
+        resp["tes4PluginsScanned"]    = static_cast<uint64_t>(rep.tes4PluginsScanned);
+        resp["tes4RecordsMerged"]     = static_cast<uint64_t>(rep.tes4RecordsMerged);
+        resp["tes4EntriesRescued"]    = static_cast<uint64_t>(rep.tes4EntriesRescued);
+        resp["uePakConflicts"]        = static_cast<uint64_t>(rep.uePakConflicts);
+        if (!snapId.empty()) resp["backupSnapshotId"] = snapId;
+        if (!rep.error.empty()) resp["error"] = rep.error;
+        JsonValue::Array arr;
+        for (const auto& it : rep.items) {
+            JsonValue::Object io;
+            io["kind"]           = it.kind;
+            io["target"]         = it.target;
+            io["rescuedEntries"] = static_cast<uint64_t>(it.rescuedEntries);
+            io["detail"]         = it.detail;
+            JsonValue::Array srcs;
+            for (const auto& sNm : it.sources) srcs.push_back(sNm);
+            io["sources"] = std::move(srcs);
+            arr.push_back(std::move(io));
+        }
+        resp["items"] = std::move(arr);
+        return SerializeJson(resp, 0);
+    };
+
+    if (path == "/api/patcher/analyze" && method == "GET") {
+        ProfileInfo pi;
+        if (!FindProfileById(workspaceRoot_, query["profileId"], pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        auto pctx = buildPatcherCtx(pi);
+        auto rep  = stratum::engines::RunNativeConflictPatcher(pctx, /*dryRun=*/true);
+        SendHttpResponse(s, rep.ok ? 200 : 500, "application/json", serializePatchReport(rep));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/patcher/build" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        bool skipSnap   = jb.get("skipSnapshot") && jb.get("skipSnapshot")->asBool();
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        std::string snapId;
+        if (!skipSnap) CreateSnapshot(pi, "Pre-ConflictPatch", snapId);
+        auto pctx = buildPatcherCtx(pi);
+        auto rep  = stratum::engines::RunNativeConflictPatcher(pctx, /*dryRun=*/false);
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
+        SendHttpResponse(s, rep.ok ? 200 : 500, "application/json", serializePatchReport(rep, snapId));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/patcher/revert" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        auto pctx = buildPatcherCtx(pi);
+        std::string rErr;
+        bool ok = stratum::engines::RevertNativeConflictPatch(pctx, rErr);
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
+        JsonValue::Object resp;
+        resp["ok"] = ok;
+        if (!rErr.empty()) resp["error"] = rErr;
+        SendHttpResponse(s, ok ? 200 : 500, "application/json", SerializeJson(resp, 0));
         closesocket(s);
         return;
     }
@@ -10424,7 +10686,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 std::lock_guard<std::mutex> lk(g_tel.mu);
                 launchAct = g_tel.launchActive;
             }
-            if (launchAct || PollRunningGameProcess(gPid, gRam, gExe) || IsStratumRunProcessAlive(runPid)) {
+            if (launchAct || PollRunningGameProcess(workspaceRoot_, gPid, gRam, gExe) || IsStratumRunProcessAlive(runPid)) {
                 JsonValue::Object er;
                 er["ok"]         = false;
                 er["error"]      = "game_running_close_before_update";

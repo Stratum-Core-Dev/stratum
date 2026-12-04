@@ -4,6 +4,33 @@
 
 ---
 
+## [1.4.0] — 2026-12-04 (Turbo VFS v3: Async Hyper-Prewarm + SHM v3 Metadata Cache против тормозов Defender без исключений, Catalog v2 на 59 игр по 12 архетипам, STRATUM Tweak Studio и STRATUM Native Conflict Patcher)
+
+### Молниеносный старт без исключений антивируса (Turbo VFS v3: Async Hyper-Prewarm + SHM v3)
+- **STRATUM Async Hyper-Prewarm + самообучающийся `boot_hotset.idx`:** решает главную проблему Windows 11 на крупных сборках без единого исключения в антивирусе! Пока однопоточный движок игры (Skyrim SE / Fallout 4 / SKSE / F4SE / Cyberpunk / Bannerlord / UE5 / Unity) инициализирует окно и шейдеры, `StratumRun.exe` мгновенно запускает **12–16 фоновых потоков read-only предпрогрева** (`~2 200` холодных файлов/с — `5 760` файлов за `2.6 с` на OmenRim!), позволяя многопоточному Windows Defender проверить все стартовые файлы **в 11.6× быстрее** и прогреть системный RAM-кэш (открытие игрой падает с `~5.04 мс` до **`0.023 мс/файл` — в 219× быстрее**; в живом тесте на 600 файлах OmenRim вне исключений время упало с `2 767 мс` до **`40 мс`**). На первом запуске прогревается универсальная стартовая волна (`.esm/.esp/.esl/.dll/.ini/.json/.toml/.yaml/.xml/.bsa/.ba2/.archive/.pak/.pex/.hkx`), а `StratumVFS_x64.dll` бесшумно (lock-free, ~5 нс) запоминает реальный порядок стартовых файлов конкретной сборки в `boot_hotset.idx`, ускоряя даже холодный старт после полной перезагрузки Windows.
+- **SHM v3 Zero-Syscall Metadata & Directory Cache:** `StratumRun.exe` сохраняет полные метаданные `WIN32_FIND_DATAW` (атрибуты, размеры, даты, точный регистр имён) и дерево прямых потомков всех папок прямо в общую память `SHM v3`. Теперь `NtQueryAttributesFile`, `NtQueryFullAttributesFile` (`99.2%` запросов из RAM!) и объединение `NtQueryDirectoryFile` по **4 007 модам** выполняются **на 100% из RAM за 0 системных вызовов к слоям модов** (`Data\*`: `90.0 мс → 9.38 мс`, `SKSE\Plugins\*`: `4.8 мс → 0.64 мс`).
+
+### Масштабная мульти-движковая архитектура (Catalog v2 — 59 игр / 12 архетипов)
+- **Декларативный `engines/catalog.json` v2 (59 игр из коробки, расширение без перекомпиляции C++):** к 5 нативным флагманским адаптерам добавлена поддержка **54 уникальных игр в JSON-каталоге** по 12 архетипам движков:
+  - **Creation / Gamebryo:** Fallout 4, Skyrim SE, Starfield, Fallout NV, Fallout 3, Oblivion, Oblivion Remastered, Morrowind, Skyrim VR, Fallout 4 VR.
+  - **Unreal Engine 4 / 5:** S.T.A.L.K.E.R. 2, Hogwarts Legacy, Palworld, Manor Lords, Ready or Not, TEKKEN 8, Atomic Heart, Clair Obscur: Expedition 33, Conan Exiles, Deep Rock Galactic.
+  - **Unity / BepInEx / Harmony:** Valheim, Subnautica, RimWorld, Hollow Knight, Lethal Company, Risk of Rain 2, Cities: Skylines I & II, Kerbal Space Program, Dyson Sphere Program, Sons Of The Forest, V Rising, Timberborn.
+  - **RE Engine (Capcom):** Resident Evil 2/3/4 Remake, Resident Evil Village, Monster Hunter Wilds, Monster Hunter Rise, Dragon's Dogma 2, Devil May Cry 5.
+  - **REDengine 3/4, Divinity, TaleWorlds, FromSoftware, Paradox (Clausewitz), CryEngine, MonoGame, Generic:** Cyberpunk 2077, The Witcher 3, Baldur's Gate 3, Divinity: Original Sin 2, Mount & Blade II: Bannerlord, Elden Ring, Sekiro, Dark Souls III, Armored Core VI, Stellaris, Hearts of Iron IV, Crusader Kings III, Kingdom Come: Deliverance I & II, Stardew Valley, No Man's Sky, Factorio, Project Zomboid.
+- **Изоляция `%APPDATA%` (`Roaming`) и `AppData\LocalLow`:** профили Unity и FromSoftware теперь автоматически изолируют свои настройки и сохранения без единого лишнего файла в системных папках Windows.
+- **Движково-зависимый автодетект утилит и трекер процессов:** `DiscoverProfileVfsTools` и `PollRunningGameProcess` работают строго от активного архетипа и `engines/catalog.json` (`Witcher Script Merger`, `WolvenKit`, `ModEngine 2`, `Smithbox`, `FModel`, `RimPy`/`RimSort`, `BG3 Mod Manager`, `Fluffy Mod Manager`, `xEdit`/`BodySlide`/`Pandora`/`DynDOLOD` и др.).
+
+### Встроенные аналоги ключевых утилит для ВСЕХ движков
+- **STRATUM Tweak Studio (`🎛` — встроенный универсальный аналог BethINI для всех движков):**
+  - Декларативные JSON-схемы под каждый архетип (`engines/tweaks/creation.json`, `unreal.json`, `redengine.json`, `unity.json`, `generic.json`) с готовыми пресетами в 1 клик, ползунками и тумблерами.
+  - Работает строго по изолированным конфигам профиля (INI с сохранением комментариев + Cyberpunk 2077 `UserSettings.json` + Unreal `Engine.ini`/`GameUserSettings.ini` + `BepInEx.cfg`), создаёт снапшот Time Machine и `.stratum.orig`-бэкапы с мгновенным откатом в 1 клик.
+- **STRATUM Native Conflict Patcher (`🧩` — универсальный конфликт-патчер на C++20):**
+  - **Универсальный 3-way мерджер конфигов для всех 59+ игр:** глубокое слияние объектов `.json` (Cyberpunk, Unity, Stardew, RimWorld, BG3), слияние секций/ключей `.ini`/`.cfg` и блоков `.yaml`/TweakXL, а также детектор конфликтов Unreal `.pak` — спасает непересекающиеся ключи нижележащих модов, которые иначе молча стирались бы перезаписью.
+  - **Нативный C++20 бинарный мерджер TES4 для Creation Engine (`StratumMergedPatch.esp`, `ESP-FE` `0x0200`):** потоково сканирует `LVLI` (Leveled Items), `LVLN` (Leveled NPCs), `LVSP` (Leveled Spells) и `FLST` (FormID Lists), объединяет записи всех конфликтующих плагинов с точным ремаппингом канонических FormID и собирает лёгкий `ESP-FE` (0 полных слотов!).
+  - Все результаты кладутся строго в неразрушающий слой `mods_patches\_StratumConflictPatch\` с автоподключением и 1-клик откатом (исходные папки модов не меняются ни на байт!).
+
+---
+
 ## [1.3.0] — 2026-12-04 (Внешние утилиты в VFS, Drag-and-Drop модов, автосортировка TES4 MAST, 4× параллельный конвейер Nexus-коллекций, −265 МБ RAM, виртуализация списка, криптоподпись OTA ECDSA P-256 и быстрый старт)
 
 ### Новые ключевые функции мод-менеджмента

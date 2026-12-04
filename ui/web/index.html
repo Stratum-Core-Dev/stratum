@@ -248,8 +248,10 @@
                 <button class="filter-pill" data-filter="conflicts" data-i18n="arch.filter.conflicts">CONFLICTS</button>
                 <button class="filter-pill" data-filter="f4se" data-i18n="arch.filter.f4se">F4SE</button>
                 <button class="clean-test-btn" id="btnCleanTestMode" data-i18n="fork.clean.btnOff" data-i18n-title="fork.clean.tip">🧪 Clean Test</button>
-                <button class="action-btn violet small" id="archToolsBtn" data-i18n-title="tools.btn.open" title="VFS Tools (xEdit / BodySlide / Pandora)">🛠</button>
-                <button class="action-btn ghost small" id="archAutoSortBtn" data-i18n-title="autosort.btn.tip" title="Auto-Sort Plugins (TES4 MAST)">⇅</button>
+                <button class="action-btn violet small" id="archToolsBtn" data-i18n-title="tools.btn.open" title="VFS Tools">🛠</button>
+                <button class="action-btn cyan small" id="archTweakStudioBtn" data-i18n-title="tweak.btn.open" title="STRATUM Tweak Studio">🎛</button>
+                <button class="action-btn emerald small" id="archPatcherBtn" data-i18n-title="patcher.btn.open" title="STRATUM Native Conflict Patcher">🧩</button>
+                <button class="action-btn ghost small" id="archAutoSortBtn" data-i18n-title="autosort.btn.tip" title="Auto-Sort Load Order">⇅</button>
                 <button class="action-btn cyan small" id="archDisplayBtn" data-i18n-title="display.btn.open" title="Экран и графика">🖥</button>
                 <button class="action-btn ghost small" id="archSavesBtn" data-i18n-title="saves.btn.open" title="Сохранения">💾</button>
                 <button class="fork-add-btn" id="btnOpenForkModal" data-i18n="arch.btn.addFork">+ Fork Mod</button>
@@ -1382,6 +1384,74 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
           <div class="settings-footer-actions">
             <button class="action-btn ghost small" id="toolsRefreshBtn" data-i18n="tools.modal.btnRefresh">↻ Rescan</button>
             <button class="action-btn ghost small" id="toolsDoneBtn" data-i18n="win.close">Close</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
+    <!-- =========================================================================
+         3D EMERGING STRATUM TWEAK STUDIO MODAL (UNIVERSAL BETHINI FOR ALL ENGINES)
+         ========================================================================= -->
+    <div class="settings-stage fork-stage" id="tweakStage" aria-hidden="true">
+      <div class="settings-backdrop" id="tweakBackdrop"></div>
+      <section class="settings-monolith fork-monolith tweak-monolith" id="tweakModal" role="dialog" aria-modal="true">
+        <div class="settings-beam"></div>
+        <header class="settings-header">
+          <div class="settings-title-block">
+            <div class="settings-eyebrow" id="tweakEyebrow" data-i18n="tweak.modal.eyebrow">STRATUM TWEAK STUDIO • MULTI-ENGINE</div>
+            <h2 class="settings-h2" id="tweakTitle" data-i18n="tweak.modal.title">STRATUM Tweak Studio</h2>
+            <p class="settings-sub" id="tweakSubtitle" data-i18n="tweak.modal.sub"></p>
+          </div>
+          <button class="settings-close-btn" id="tweakCloseBtn" data-i18n-title="win.close" title="Close">✕</button>
+        </header>
+
+        <div class="fork-modal-body tweak-modal-body">
+          <div class="tweak-presets-grid" id="tweakPresetsGrid"></div>
+          <div class="tweak-controls-scroll" id="tweakControlsList">
+            <div class="loading-state" data-i18n="tweak.modal.loading">Loading engine tweak schema...</div>
+          </div>
+        </div>
+
+        <footer class="settings-footer">
+          <span class="settings-ver" id="tweakFooterMeta">Non-Destructive • .stratum.orig</span>
+          <div class="settings-footer-actions">
+            <button class="action-btn amber small" id="tweakRevertBtn" data-i18n="tweak.btn.revert">↩ Revert</button>
+            <button class="action-btn ghost small" id="tweakCancelBtn" data-i18n="win.close">Close</button>
+            <button class="action-btn emerald small" id="tweakApplyBtn" data-i18n="tweak.btn.apply">✓ Apply Tweaks</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
+    <!-- =========================================================================
+         3D EMERGING STRATUM NATIVE CONFLICT PATCHER MODAL (ALL ENGINES + TES4 ESP-FE)
+         ========================================================================= -->
+    <div class="settings-stage fork-stage" id="patcherStage" aria-hidden="true">
+      <div class="settings-backdrop" id="patcherBackdrop"></div>
+      <section class="settings-monolith fork-monolith patcher-monolith" id="patcherModal" role="dialog" aria-modal="true">
+        <div class="settings-beam"></div>
+        <header class="settings-header">
+          <div class="settings-title-block">
+            <div class="settings-eyebrow" data-i18n="patcher.modal.eyebrow">STRATUM NATIVE CONFLICT PATCHER • ALL ENGINES</div>
+            <h2 class="settings-h2" data-i18n="patcher.modal.title">Native Multi-Engine Conflict Patcher</h2>
+            <p class="settings-sub" data-i18n="patcher.modal.sub">Non-destructive 3-way merger for JSON / INI / CFG / YAML configs across all engines + native C++20 TES4 LVLI/LVLN/LVSP/FLST binary merger (ESP-FE, 0 full slots).</p>
+          </div>
+          <button class="settings-close-btn" id="patcherCloseBtn" data-i18n-title="win.close" title="Close">✕</button>
+        </header>
+
+        <div class="fork-modal-body patcher-modal-body">
+          <div class="patcher-kpi-strip" id="patcherKpiStrip"></div>
+          <div class="patcher-items-list" id="patcherItemsList">
+            <div class="loading-state" data-i18n="patcher.modal.scanning">Analyzing mod conflicts across active layers...</div>
+          </div>
+        </div>
+
+        <footer class="settings-footer">
+          <span class="settings-ver" id="patcherFooterMeta">_StratumConflictPatch • 1-Click Revert</span>
+          <div class="settings-footer-actions">
+            <button class="action-btn amber small" id="patcherRevertBtn" data-i18n="patcher.btn.revert">↩ Remove Patch</button>
+            <button class="action-btn ghost small" id="patcherRescanBtn" data-i18n="patcher.btn.rescan">↻ Analyze</button>
+            <button class="action-btn emerald small" id="patcherBuildBtn" data-i18n="patcher.btn.build">⚡ Build Merged Patch</button>
           </div>
         </footer>
       </section>

@@ -1,0 +1,164 @@
+{
+  "schema": "stratum-tweak-studio/1",
+  "archetype": "redengine",
+  "titleEn": "REDengine Tweak Studio (Cyberpunk 2077 / The Witcher 3)",
+  "titleRu": "Студия твиков REDengine (Cyberpunk 2077 / Ведьмак 3)",
+  "subtitleEn": "Non-destructive visual clarity & performance tweaks for isolated UserSettings.json and user.settings.",
+  "subtitleRu": "Неразрушающая настройка чёткости и производительности для изолированных UserSettings.json и user.settings.",
+  "presets": [
+    {
+      "id": "clarity",
+      "nameEn": "Night City Clarity (Zero Blur)",
+      "nameRu": "Максимальная чёткость (без мыла)",
+      "descEn": "Disables Motion Blur, Film Grain, Chromatic Aberration & Lens Flares while keeping high visuals.",
+      "descRu": "Убирает мыло, зерно, хроматическую аберрацию и блики линзы без потери качества.",
+      "values": {
+        "red_motion_blur": "0",
+        "red_chrom_ab": "0",
+        "red_film_grain": "0",
+        "red_dof": "0",
+        "red_lens_flares": "0",
+        "red_foliage_dist": "1.2",
+        "red_shadow_qual": "2"
+      }
+    },
+    {
+      "id": "performance",
+      "nameEn": "Smooth High-FPS",
+      "nameRu": "Плавный High-FPS",
+      "descEn": "Trims foliage draw distance & cascade shadows for rock-solid framerate with mods.",
+      "descRu": "Оптимизирует дальность листвы и каскадные тени для стабильного FPS с модами.",
+      "values": {
+        "red_motion_blur": "0",
+        "red_chrom_ab": "0",
+        "red_film_grain": "0",
+        "red_dof": "0",
+        "red_lens_flares": "0",
+        "red_foliage_dist": "0.8",
+        "red_shadow_qual": "1"
+      }
+    }
+  ],
+  "controls": [
+    {
+      "id": "red_motion_blur",
+      "category": "Visual Clarity",
+      "slot": "@usersettings",
+      "section": "PostProcess",
+      "key": "AllowMotionBlur",
+      "jsonName": "MotionBlur",
+      "type": "toggle",
+      "onVal": "1",
+      "offVal": "0",
+      "defaultVal": "0",
+      "labelEn": "Motion Blur",
+      "labelRu": "Размытие в движении (Motion Blur)",
+      "descEn": "Disable for clean combat & driving visibility.",
+      "descRu": "Выключай ради чистой картинки в бою и при езде."
+    },
+    {
+      "id": "red_chrom_ab",
+      "category": "Visual Clarity",
+      "slot": "@usersettings",
+      "section": "PostProcess",
+      "key": "AllowChromaticAberration",
+      "jsonName": "ChromaticAberration",
+      "type": "toggle",
+      "onVal": "1",
+      "offVal": "0",
+      "defaultVal": "0",
+      "labelEn": "Chromatic Aberration",
+      "labelRu": "Хроматическая аберрация",
+      "descEn": "Removes edge color distortion.",
+      "descRu": "Убирает цветные ореолы по краям кадра."
+    },
+    {
+      "id": "red_film_grain",
+      "category": "Visual Clarity",
+      "slot": "@usersettings",
+      "section": "PostProcess",
+      "key": "AllowSharpen",
+      "jsonName": "FilmGrain",
+      "type": "toggle",
+      "onVal": "1",
+      "offVal": "0",
+      "defaultVal": "0",
+      "labelEn": "Film Grain",
+      "labelRu": "Зернистость плёнки (Film Grain)",
+      "descEn": "Removes film-noise overlay.",
+      "descRu": "Убирает наложенную зернистость изображения."
+    },
+    {
+      "id": "red_dof",
+      "category": "Visual Clarity",
+      "slot": "@usersettings",
+      "section": "PostProcess",
+      "key": "AllowDOF",
+      "jsonName": "DepthOfField",
+      "type": "toggle",
+      "onVal": "1",
+      "offVal": "0",
+      "defaultVal": "0",
+      "labelEn": "Depth of Field",
+      "labelRu": "Глубина резкости (Depth of Field)",
+      "descEn": "Keeps background crisp during gameplay.",
+      "descRu": "Оставляет задний план резким."
+    },
+    {
+      "id": "red_lens_flares",
+      "category": "Visual Clarity",
+      "slot": "@usersettings",
+      "section": "PostProcess",
+      "key": "AllowVignette",
+      "jsonName": "LensFlares",
+      "type": "toggle",
+      "onVal": "1",
+      "offVal": "0",
+      "defaultVal": "0",
+      "labelEn": "Lens Flares / Vignette",
+      "labelRu": "Блики линзы / Виньетка",
+      "descEn": "Cleaner lighting without lens rings.",
+      "descRu": "Чистая картинка без лишних бликов."
+    },
+    {
+      "id": "red_foliage_dist",
+      "category": "Performance",
+      "slot": "@usersettings",
+      "section": "Foliage",
+      "key": "FoliageDistanceScale",
+      "jsonName": "FoliageDistance",
+      "type": "select",
+      "options": [
+        { "value": "0.6", "labelEn": "Low (0.6)", "labelRu": "Низкая (0.6)" },
+        { "value": "0.8", "labelEn": "Medium (0.8)", "labelRu": "Средняя (0.8)" },
+        { "value": "1.0", "labelEn": "High (1.0)", "labelRu": "Высокая (1.0)" },
+        { "value": "1.2", "labelEn": "Ultra (1.2)", "labelRu": "Ультра (1.2)" }
+      ],
+      "defaultVal": "1.0",
+      "labelEn": "Foliage Visibility Range",
+      "labelRu": "Дальность прорисовки растительности",
+      "descEn": "Major FPS lever in open areas.",
+      "descRu": "Сильно влияет на FPS на открытых локациях."
+    },
+    {
+      "id": "red_shadow_qual",
+      "category": "Performance",
+      "slot": "@usersettings",
+      "section": "Rendering",
+      "key": "CascadeShadowQuality",
+      "jsonName": "CascadedShadowsResolution",
+      "type": "select",
+      "options": [
+        { "value": "0", "labelEn": "Low (0)", "labelRu": "Низкое (0)" },
+        { "value": "1", "labelEn": "Medium (1)", "labelRu": "Среднее (1)" },
+        { "value": "2", "labelEn": "High (2)", "labelRu": "Высокое (2)" },
+        { "value": "3", "labelEn": "Ultra (3)", "labelRu": "Ультра (3)" }
+      ],
+      "defaultVal": "2",
+      "labelEn": "Cascade Shadow Quality",
+      "labelRu": "Качество каскадных теней",
+      "descEn": "Controls sun shadow cascade resolution.",
+      "descRu": "Разрешение каскадных солнечных теней."
+    }
+  ]
+}

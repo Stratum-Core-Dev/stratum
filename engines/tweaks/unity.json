@@ -1,0 +1,132 @@
+{
+  "schema": "stratum-tweak-studio/1",
+  "archetype": "unity",
+  "titleEn": "Unity / BepInEx Tweak Studio",
+  "titleRu": "Студия твиков Unity / BepInEx",
+  "subtitleEn": "Configure BepInEx.cfg non-destructively inside your isolated VFS overwrite for Valheim, Subnautica, Lethal Company, Risk of Rain 2, Cities: Skylines II & all Unity titles.",
+  "subtitleRu": "Неразрушающая настройка BepInEx.cfg в изолированном VFS-слое для Valheim, Subnautica, Lethal Company, Risk of Rain 2, Cities: Skylines II и всех игр на Unity.",
+  "presets": [
+    {
+      "id": "player",
+      "nameEn": "Clean Player Mode",
+      "nameRu": "Чистый режим игрока",
+      "descEn": "Hides debug console window, enables clean file logging and IL2CPP/Mono stability flags.",
+      "descRu": "Скрывает консольное окно, оставляет чистый лог-файл и стабильную инициализацию.",
+      "values": {
+        "bep_console": "false",
+        "bep_disk_log": "true",
+        "bep_unity_log": "false",
+        "bep_hide_mgr": "true",
+        "bep_dump_asm": "false",
+        "bep_runtime_patch": "true"
+      }
+    },
+    {
+      "id": "debug",
+      "nameEn": "Mod Debugging Console",
+      "nameRu": "Консоль отладки модов",
+      "descEn": "Enables live BepInEx console window and full Unity log mirroring to spot mod errors.",
+      "descRu": "Включает живую консоль BepInEx и полный лог Unity для поиска ошибок модов.",
+      "values": {
+        "bep_console": "true",
+        "bep_disk_log": "true",
+        "bep_unity_log": "true",
+        "bep_hide_mgr": "true",
+        "bep_dump_asm": "false",
+        "bep_runtime_patch": "true"
+      }
+    }
+  ],
+  "controls": [
+    {
+      "id": "bep_console",
+      "category": "BepInEx Logging",
+      "slot": "@bepinex",
+      "section": "Logging.Console",
+      "key": "Enabled",
+      "type": "toggle",
+      "onVal": "true",
+      "offVal": "false",
+      "defaultVal": "false",
+      "labelEn": "Show Live BepInEx Console Window",
+      "labelRu": "Показывать окно консоли BepInEx",
+      "descEn": "Handy when diagnosing mod conflicts; keep Off for clean gameplay.",
+      "descRu": "Удобно при отладке конфликтов; для обычной игры лучше выключить."
+    },
+    {
+      "id": "bep_disk_log",
+      "category": "BepInEx Logging",
+      "slot": "@bepinex",
+      "section": "Logging.Disk",
+      "key": "Enabled",
+      "type": "toggle",
+      "onVal": "true",
+      "offVal": "false",
+      "defaultVal": "true",
+      "labelEn": "Write LogOutput.log to Disk",
+      "labelRu": "Записывать LogOutput.log на диск",
+      "descEn": "Required for crash diagnostics.",
+      "descRu": "Необходимо для анализа ошибок и вылетов."
+    },
+    {
+      "id": "bep_unity_log",
+      "category": "BepInEx Logging",
+      "slot": "@bepinex",
+      "section": "Logging.Disk",
+      "key": "WriteUnityLog",
+      "type": "toggle",
+      "onVal": "true",
+      "offVal": "false",
+      "defaultVal": "false",
+      "labelEn": "Include Verbose Unity Engine Logs",
+      "labelRu": "Включить подробные логи Unity",
+      "descEn": "Captures raw Unity exceptions in LogOutput.log.",
+      "descRu": "Добавляет внутренние исключения Unity в LogOutput.log."
+    },
+    {
+      "id": "bep_hide_mgr",
+      "category": "Runtime Stability",
+      "slot": "@bepinex",
+      "section": "Chainloader",
+      "key": "HideManagerGameObject",
+      "type": "toggle",
+      "onVal": "true",
+      "offVal": "false",
+      "defaultVal": "true",
+      "labelEn": "HideManagerGameObject (Fixes Mod Unloading)",
+      "labelRu": "HideManagerGameObject (защита от выгрузки модов)",
+      "descEn": "Prevents Unity scene transitions from destroying BepInEx plugin managers.",
+      "descRu": "Не даёт смене сцен Unity уничтожать менеджер плагинов BepInEx."
+    },
+    {
+      "id": "bep_runtime_patch",
+      "category": "Runtime Stability",
+      "slot": "@bepinex",
+      "section": "Preloader",
+      "key": "ApplyRuntimePatches",
+      "type": "toggle",
+      "onVal": "true",
+      "offVal": "false",
+      "defaultVal": "true",
+      "labelEn": "Apply Runtime Preloader Patches",
+      "labelRu": "Применять рантайм-патчи Preloader",
+      "descEn": "Recommended On for Harmony / MonoMod compatibility.",
+      "descRu": "Рекомендуется включить для совместимости с Harmony / MonoMod."
+    },
+    {
+      "id": "bep_dump_asm",
+      "category": "Runtime Stability",
+      "slot": "@bepinex",
+      "section": "Preloader",
+      "key": "DumpAssemblies",
+      "type": "toggle",
+      "onVal": "true",
+      "offVal": "false",
+      "defaultVal": "false",
+      "labelEn": "Dump Patched Assemblies (Dev Only)",
+      "labelRu": "Дампить пропатченные сборки (для разработчиков)",
+      "descEn": "Leave Off unless developing C# mods.",
+      "descRu": "Оставь выключенным, если не разрабатываешь C#-моды."
+    }
+  ]
+}
