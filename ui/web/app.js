@@ -183,6 +183,9 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (pendingDelProfile) closeDeleteProfileModal();
+      else if (state.stratumListModalOpen) closeStratumListModal();
+      else if (state.smartSortModalOpen) closeSmartSortModal();
+      else if (state.forgeModalOpen) closeForgeModal();
       else if (state.tweakModalOpen) closeTweakModal();
       else if (state.patcherModalOpen) closePatcherModal();
       else if (state.toolsModalOpen) closeToolsModal();
@@ -294,9 +297,85 @@
     }
   }
 
+  // ---- V1.5.0: TOOL HUB (OFFICIAL GITHUB RELEASES AUTO-INSTALLER & AUTO-BINDER) ----
+  async function loadToolHub() {
+    const gridEl  = document.getElementById('vfsToolHubList');
+    const badgeEl = document.getElementById('toolHubEngineBadge');
+    if (!gridEl) return;
+    gridEl.innerHTML = `<div class="loading-state">${escHtml(t('toolhub.loading'))}</div>`;
+    try {
+      const r = await api(`/api/toolhub/catalog?profileId=${encodeURIComponent(state.activeProfileId || '')}`);
+      const isRu = (i18n && i18n.currentCode === 'ru');
+      if (badgeEl && r && r.ok) {
+        badgeEl.textContent = `${(r.engineId || 'ALL').toUpperCase()} • ${(r.archetype || 'GENERIC').toUpperCase()}`;
+      }
+      const items = (r && r.ok && Array.isArray(r.tools)) ? r.tools : [];
+      if (!items.length) {
+        gridEl.innerHTML = `<div class="vfs-tools-empty">${escHtml(t('toolhub.empty'))}</div>`;
+        return;
+      }
+      gridEl.innerHTML = items.map(it => {
+        const desc = isRu ? (it.descRu || it.descEn || '') : (it.descEn || it.descRu || '');
+        const modeTag = it.installMode === 'mod_layer' ? 'VFS LAYER' : 'VFS EXE';
+        const verTag  = it.installed ? `<span class="toolhub-ver-pill">✓ ${escHtml(it.installedVersion || 'OK')}</span>` : '';
+        const btnLbl  = it.installed ? t('toolhub.btn.reinstall') : t('toolhub.btn.install');
+        const btnCls  = it.installed ? 'ghost' : 'emerald';
+        return `
+          <div class="toolhub-card ${it.installed ? 'installed' : ''}">
+            <div class="toolhub-card-top">
+              <strong class="toolhub-card-name">${escHtml(it.name)}</strong>
+              <span class="vfs-tool-cat">${escHtml(modeTag)}</span>
+              ${verTag}
+            </div>
+            <div class="toolhub-card-desc">${escHtml(desc)}</div>
+            <div class="toolhub-card-foot">
+              <span class="toolhub-repo">${escHtml(it.githubRepo || '')}</span>
+              <button class="action-btn ${btnCls} small toolhub-install-btn" data-hub-id="${escHtml(it.id)}" data-hub-name="${escHtml(it.name)}" data-hub-mode="${escHtml(it.installMode || 'tool_exe')}">${escHtml(btnLbl)}</button>
+            </div>
+          </div>`;
+      }).join('');
+
+      gridEl.querySelectorAll('.toolhub-install-btn').forEach(btn => {
+        btn.onclick = async () => {
+          const toolId   = btn.dataset.hubId;
+          const toolName = btn.dataset.hubName || toolId;
+          const mode     = btn.dataset.hubMode || 'tool_exe';
+          const prevTxt  = btn.textContent;
+          btn.disabled = true;
+          btn.textContent = t('toolhub.btn.installing');
+          try {
+            const res = await api('/api/toolhub/install', {
+              method: 'POST',
+              body: JSON.stringify({ profileId: state.activeProfileId, toolId })
+            });
+            if (res && res.ok) {
+              showToast(t('toolhub.toast.installed', { name: res.name || toolName, ver: res.version || 'latest' }));
+              await loadVfsTools();
+              await loadToolHub();
+              if (mode === 'mod_layer') await loadLayers(false, { skipSidePanels: true });
+            } else {
+              showToast(t('toolhub.toast.fail', { err: (res && res.error) || 'error' }));
+              btn.textContent = prevTxt;
+              btn.disabled = false;
+            }
+          } catch (e) {
+            showToast(t('toolhub.toast.fail', { err: (e && e.message) || 'network' }));
+            btn.textContent = prevTxt;
+            btn.disabled = false;
+          }
+        };
+      });
+    } catch (_) {
+      gridEl.innerHTML = `<div class="vfs-tools-empty">${escHtml(t('toolhub.empty'))}</div>`;
+    }
+  }
+
   function openToolsModal() {
     if (state.settingsOpen) closeSettings();
     if (state.forkModalOpen) closeForkModal();
+    if (state.forgeModalOpen) closeForgeModal();
+    if (state.smartSortModalOpen) closeSmartSortModal();
+    if (state.stratumListModalOpen) closeStratumListModal();
     state.toolsModalOpen = true;
     document.getElementById('monolithShell').classList.add('settings-open');
     const st = document.getElementById('toolsStage');
@@ -305,10 +384,11 @@
       st.setAttribute('aria-hidden', 'false');
     }
     loadVfsTools();
+    loadToolHub();
   }
   function closeToolsModal() {
     state.toolsModalOpen = false;
-    if (!state.settingsOpen && !state.forkModalOpen) {
+    if (!state.settingsOpen && !state.forkModalOpen && !state.tweakModalOpen && !state.patcherModalOpen && !state.forgeModalOpen && !state.smartSortModalOpen && !state.stratumListModalOpen) {
       document.getElementById('monolithShell').classList.remove('settings-open');
     }
     const st = document.getElementById('toolsStage');
@@ -327,7 +407,7 @@
   const toolsBg = document.getElementById('toolsBackdrop');
   if (toolsBg) toolsBg.onclick = closeToolsModal;
   const btnToolsRefresh = document.getElementById('toolsRefreshBtn');
-  if (btnToolsRefresh) btnToolsRefresh.onclick = loadVfsTools;
+  if (btnToolsRefresh) btnToolsRefresh.onclick = () => { loadVfsTools(); loadToolHub(); };
 
   const btnToolBrowse = document.getElementById('toolBrowseBtn');
   if (btnToolBrowse) {
@@ -372,40 +452,9 @@
 
   const btnArchAutoSort = document.getElementById('archAutoSortBtn');
   if (btnArchAutoSort) {
-    btnArchAutoSort.onclick = async () => {
+    btnArchAutoSort.onclick = () => {
       if (!state.activeProfileId) return;
-      btnArchAutoSort.disabled = true;
-      try {
-        const r = await api('/api/load-order/auto-sort', {
-          method: 'POST',
-          body: JSON.stringify({ profileId: state.activeProfileId })
-        });
-        if (r && r.ok) {
-          const miss = Array.isArray(r.missingMasters) ? r.missingMasters.length : 0;
-          if (miss > 0) {
-            showToast(t('autosort.toast.doneMissing', {
-              total: r.totalPlugins || 0,
-              moved: r.movedCount || 0,
-              fixed: r.inversionsFixed || 0,
-              missing: miss
-            }));
-          } else {
-            showToast(t('autosort.toast.done', {
-              total: r.totalPlugins || 0,
-              moved: r.movedCount || 0,
-              fixed: r.inversionsFixed || 0
-            }));
-          }
-        } else if (r && r.error === 'autosort_unsupported_format') {
-          showToast(t('autosort.toast.unsupported', { fmt: r.format || '' }));
-        } else {
-          showToast(t('autosort.toast.fail'));
-        }
-      } catch (_) {
-        showToast(t('autosort.toast.fail'));
-      } finally {
-        btnArchAutoSort.disabled = false;
-      }
+      openSmartSortModal();
     };
   }
 
@@ -724,6 +773,444 @@
         }
       } finally {
         btnPatcherRevert.disabled = false;
+      }
+    };
+  }
+
+  // ---- V1.5.0: MODPACK FORGE WIZARD ("+ NEW MODPACK" FOR HUMANS) ----
+  let forgeEnginesList = [];
+  let forgeSelectedEngine = null;
+
+  function renderForgeGamesGrid() {
+    const gridEl = document.getElementById('forgeGamesGrid');
+    if (!gridEl) return;
+    const q = (document.getElementById('forgeGameSearch')?.value || '').trim().toLowerCase();
+    const list = forgeEnginesList.filter(g => {
+      if (!q) return true;
+      return (g.displayName || '').toLowerCase().includes(q)
+        || (g.engineId || '').toLowerCase().includes(q)
+        || (g.archetype || '').toLowerCase().includes(q)
+        || (g.engineFamily || '').toLowerCase().includes(q);
+    });
+    if (!list.length) {
+      gridEl.innerHTML = `<div class="vfs-tools-empty">${escHtml(t('forge.emptySearch'))}</div>`;
+      return;
+    }
+    gridEl.innerHTML = list.map(g => {
+      const sel = forgeSelectedEngine && forgeSelectedEngine.engineId === g.engineId;
+      const badge = g.detected
+        ? `<span class="forge-det-pill ok">✓ PC</span>`
+        : `<span class="forge-det-pill">${escHtml((g.archetype || 'game').toUpperCase())}</span>`;
+      return `
+        <button type="button" class="forge-game-card ${sel ? 'selected' : ''} ${g.detected ? 'detected' : ''}" data-eng-id="${escHtml(g.engineId)}">
+          <div class="forge-game-top">
+            <strong>${escHtml(g.displayName)}</strong>
+            ${badge}
+          </div>
+          <div class="forge-game-sub">${escHtml(g.engineFamily || g.archetype || '')}</div>
+        </button>`;
+    }).join('');
+
+    gridEl.querySelectorAll('.forge-game-card').forEach(btn => {
+      btn.onclick = () => {
+        const eid = btn.dataset.engId;
+        const g = forgeEnginesList.find(x => x.engineId === eid);
+        if (!g) return;
+        forgeSelectedEngine = g;
+        const dirEl = document.getElementById('forgeGameDir');
+        const metaEl = document.getElementById('forgeSelectedMeta');
+        const nameEl = document.getElementById('forgePackName');
+        if (dirEl && g.installDir) dirEl.value = g.installDir;
+        else if (dirEl && !g.detected) dirEl.value = '';
+        if (nameEl && !nameEl.value.trim()) nameEl.value = `${g.shortTag || g.displayName} Custom Pack`;
+        if (metaEl) metaEl.textContent = `${g.displayName} • ${(g.archetype || 'generic').toUpperCase()} • ${g.detected ? 'Detected' : 'Manual path'}`;
+        renderForgeGamesGrid();
+      };
+    });
+  }
+
+  async function openForgeModal() {
+    if (state.settingsOpen) closeSettings();
+    if (state.forkModalOpen) closeForkModal();
+    if (state.toolsModalOpen) closeToolsModal();
+    if (state.tweakModalOpen) closeTweakModal();
+    if (state.patcherModalOpen) closePatcherModal();
+    if (state.smartSortModalOpen) closeSmartSortModal();
+    if (state.stratumListModalOpen) closeStratumListModal();
+    state.forgeModalOpen = true;
+    document.getElementById('monolithShell').classList.add('settings-open');
+    const st = document.getElementById('forgeStage');
+    if (st) { st.classList.add('open'); st.setAttribute('aria-hidden', 'false'); }
+
+    const gridEl = document.getElementById('forgeGamesGrid');
+    if (gridEl && !forgeEnginesList.length) {
+      gridEl.innerHTML = `<div class="loading-state">${escHtml(t('toolhub.loading'))}</div>`;
+    }
+    try {
+      const r = await api('/api/engines');
+      const raw = (r && Array.isArray(r.engines)) ? r.engines : (Array.isArray(state.engines) ? state.engines : []);
+      forgeEnginesList = raw.slice().sort((a, b) => {
+        if (Boolean(b.detected) !== Boolean(a.detected)) return b.detected ? 1 : -1;
+        return String(a.displayName || '').localeCompare(String(b.displayName || ''));
+      });
+      if (!forgeSelectedEngine && forgeEnginesList.length) {
+        forgeSelectedEngine = forgeEnginesList[0];
+        const dirEl = document.getElementById('forgeGameDir');
+        if (dirEl && forgeSelectedEngine.installDir && !dirEl.value) dirEl.value = forgeSelectedEngine.installDir;
+      }
+      renderForgeGamesGrid();
+    } catch (_) {
+      if (gridEl) gridEl.innerHTML = `<div class="vfs-tools-empty">${escHtml(t('forge.emptySearch'))}</div>`;
+    }
+  }
+  function closeForgeModal() {
+    state.forgeModalOpen = false;
+    if (!state.settingsOpen && !state.forkModalOpen && !state.toolsModalOpen && !state.tweakModalOpen && !state.patcherModalOpen && !state.smartSortModalOpen && !state.stratumListModalOpen) {
+      document.getElementById('monolithShell').classList.remove('settings-open');
+    }
+    const st = document.getElementById('forgeStage');
+    if (st) { st.classList.remove('open'); st.setAttribute('aria-hidden', 'true'); }
+  }
+
+  const btnForgeOpen = document.getElementById('forgeNewPackBtn');
+  if (btnForgeOpen) btnForgeOpen.onclick = openForgeModal;
+  const btnForgeClose = document.getElementById('forgeCloseBtn');
+  if (btnForgeClose) btnForgeClose.onclick = closeForgeModal;
+  const btnForgeCancel = document.getElementById('forgeCancelBtn');
+  if (btnForgeCancel) btnForgeCancel.onclick = closeForgeModal;
+  const forgeBg = document.getElementById('forgeBackdrop');
+  if (forgeBg) forgeBg.onclick = closeForgeModal;
+  const forgeSearchEl = document.getElementById('forgeGameSearch');
+  if (forgeSearchEl) forgeSearchEl.addEventListener('input', renderForgeGamesGrid);
+
+  const btnForgeCreate = document.getElementById('forgeCreateBtn');
+  if (btnForgeCreate) {
+    btnForgeCreate.onclick = async () => {
+      if (!forgeSelectedEngine) { showToast(t('forge.toast.pickGame')); return; }
+      const packName = (document.getElementById('forgePackName')?.value || '').trim();
+      const gameDir  = (document.getElementById('forgeGameDir')?.value || '').trim();
+      const applyRec = Boolean(document.getElementById('forgeApplyTweaks')?.checked);
+      if (!packName || !gameDir) { showToast(t('forge.toast.fillFields')); return; }
+      btnForgeCreate.disabled = true;
+      try {
+        const r = await api('/api/forge/create', {
+          method: 'POST',
+          body: JSON.stringify({
+            engineId: forgeSelectedEngine.engineId,
+            packName,
+            gameDir,
+            applyRecommendedTweaks: applyRec
+          })
+        });
+        if (r && r.ok && r.profileId) {
+          closeForgeModal();
+          await loadProfiles(r.profileId);
+          switchView('architect');
+          showToast(t('forge.toast.created', { name: r.displayName || packName, tweaks: r.tweaksApplied || 0 }));
+        } else {
+          showToast(t('forge.toast.fail', { err: (r && r.error) || 'error' }));
+        }
+      } catch (e) {
+        showToast(t('forge.toast.fail', { err: (e && e.message) || 'error' }));
+      } finally {
+        btnForgeCreate.disabled = false;
+      }
+    };
+  }
+
+  // ---- V1.5.0: STRATUM SMART SORTER v2 MODAL (FORMID GRAPH + LOCK PINS + DRY-RUN) ----
+  let smartSortLastReport = null;
+
+  function renderSmartSortReport(rep) {
+    smartSortLastReport = rep;
+    const kpiEl  = document.getElementById('smartSortKpiStrip');
+    const listEl = document.getElementById('smartSortMovesList');
+    const footEl = document.getElementById('smartSortFooterMeta');
+    const appBtn = document.getElementById('smartSortApplyBtn');
+    if (!kpiEl || !listEl || !rep) return;
+
+    const isRu = (i18n && i18n.currentCode === 'ru');
+    kpiEl.innerHTML = `
+      <div class="patcher-kpi-box"><div class="patcher-kpi-lbl">${escHtml(t('smartsort.kpi.total'))}</div><div class="patcher-kpi-num">${rep.totalItems || 0}</div></div>
+      <div class="patcher-kpi-box"><div class="patcher-kpi-lbl">${escHtml(t('smartsort.kpi.moves'))}</div><div class="patcher-kpi-num">${rep.movedCount || 0}</div></div>
+      <div class="patcher-kpi-box"><div class="patcher-kpi-lbl">${escHtml(t('smartsort.kpi.locked'))}</div><div class="patcher-kpi-num">${rep.lockedCount || 0}</div></div>
+      <div class="patcher-kpi-box"><div class="patcher-kpi-lbl">${escHtml(t('smartsort.kpi.conflicts'))}</div><div class="patcher-kpi-num">${rep.conflictsAnalyzed || 0}</div></div>`;
+
+    if (footEl) {
+      footEl.textContent = `${(rep.engineMode || 'universal').toUpperCase()} • ${rep.formIdEdgesAdded || 0} edges • Minimal-Move`;
+    }
+    if (appBtn) appBtn.disabled = !(rep.movedCount > 0);
+
+    const miss = Array.isArray(rep.missingMasters) ? rep.missingMasters : [];
+    const moves = Array.isArray(rep.moves) ? rep.moves : [];
+    const parts = [];
+    if (miss.length > 0) {
+      parts.push(`<div class="smartsort-warn-banner">⚠ ${escHtml(t('smartsort.missingMasters', { count: miss.length }))}: ${miss.slice(0, 6).map(escHtml).join(', ')}</div>`);
+    }
+    if (!moves.length) {
+      parts.push(`<div class="vfs-tools-empty">✓ ${escHtml(t('smartsort.optimal'))}</div>`);
+    } else {
+      parts.push(moves.slice(0, 150).map(mv => {
+        const reason = isRu ? (mv.reasonRu || mv.reasonEn || '') : (mv.reasonEn || mv.reasonRu || '');
+        return `
+          <div class="patcher-item-row">
+            <div class="patcher-item-top">
+              <span class="patcher-item-target">${escHtml(mv.itemName)}</span>
+              <span class="vfs-tool-cat auto">#${(mv.fromIndex ?? 0) + 1} → #${(mv.toIndex ?? 0) + 1}</span>
+              <span class="vfs-tool-cat">${escHtml((mv.kind || 'rule').toUpperCase())}</span>
+            </div>
+            <div class="patcher-item-meta">${escHtml(reason)}</div>
+          </div>`;
+      }).join(''));
+    }
+    listEl.innerHTML = parts.join('');
+  }
+
+  async function runSmartSortPreview() {
+    const listEl = document.getElementById('smartSortMovesList');
+    if (listEl) listEl.innerHTML = `<div class="loading-state">${escHtml(t('smartsort.modal.analyzing'))}</div>`;
+    try {
+      const r = await api('/api/load-order/smart-sort', {
+        method: 'POST',
+        body: JSON.stringify({ profileId: state.activeProfileId, dryRun: true })
+      });
+      if (r && r.ok) renderSmartSortReport(r);
+      else if (listEl) listEl.innerHTML = `<div class="vfs-tools-empty">${escHtml(t('autosort.toast.fail'))}</div>`;
+    } catch (_) {
+      if (listEl) listEl.innerHTML = `<div class="vfs-tools-empty">${escHtml(t('autosort.toast.fail'))}</div>`;
+    }
+  }
+
+  function openSmartSortModal() {
+    if (state.settingsOpen) closeSettings();
+    if (state.forkModalOpen) closeForkModal();
+    if (state.toolsModalOpen) closeToolsModal();
+    if (state.tweakModalOpen) closeTweakModal();
+    if (state.patcherModalOpen) closePatcherModal();
+    if (state.forgeModalOpen) closeForgeModal();
+    if (state.stratumListModalOpen) closeStratumListModal();
+    state.smartSortModalOpen = true;
+    document.getElementById('monolithShell').classList.add('settings-open');
+    const st = document.getElementById('smartSortStage');
+    if (st) { st.classList.add('open'); st.setAttribute('aria-hidden', 'false'); }
+    runSmartSortPreview();
+  }
+  function closeSmartSortModal() {
+    state.smartSortModalOpen = false;
+    if (!state.settingsOpen && !state.forkModalOpen && !state.toolsModalOpen && !state.tweakModalOpen && !state.patcherModalOpen && !state.forgeModalOpen && !state.stratumListModalOpen) {
+      document.getElementById('monolithShell').classList.remove('settings-open');
+    }
+    const st = document.getElementById('smartSortStage');
+    if (st) { st.classList.remove('open'); st.setAttribute('aria-hidden', 'true'); }
+  }
+
+  const btnSsClose = document.getElementById('smartSortCloseBtn');
+  if (btnSsClose) btnSsClose.onclick = closeSmartSortModal;
+  const btnSsCancel = document.getElementById('smartSortCancelBtn');
+  if (btnSsCancel) btnSsCancel.onclick = closeSmartSortModal;
+  const ssBg = document.getElementById('smartSortBackdrop');
+  if (ssBg) ssBg.onclick = closeSmartSortModal;
+  const btnSsRepreview = document.getElementById('smartSortPreviewBtn');
+  if (btnSsRepreview) btnSsRepreview.onclick = runSmartSortPreview;
+
+  const btnSsLockAll = document.getElementById('smartSortLockAllBtn');
+  if (btnSsLockAll) {
+    btnSsLockAll.onclick = async () => {
+      const items = (smartSortLastReport && Array.isArray(smartSortLastReport.sortedOrder)) ? smartSortLastReport.sortedOrder : [];
+      if (!items.length) return;
+      const r = await api('/api/load-order/locks', {
+        method: 'POST',
+        body: JSON.stringify({ profileId: state.activeProfileId, locked: items })
+      });
+      if (r && r.ok) {
+        showToast(t('smartsort.toast.locked', { count: r.lockedCount || items.length }));
+        await runSmartSortPreview();
+      }
+    };
+  }
+  const btnSsUnlockAll = document.getElementById('smartSortUnlockAllBtn');
+  if (btnSsUnlockAll) {
+    btnSsUnlockAll.onclick = async () => {
+      const r = await api('/api/load-order/locks', {
+        method: 'POST',
+        body: JSON.stringify({ profileId: state.activeProfileId, locked: [] })
+      });
+      if (r && r.ok) {
+        showToast(t('smartsort.toast.unlocked'));
+        await runSmartSortPreview();
+      }
+    };
+  }
+  const btnSsApply = document.getElementById('smartSortApplyBtn');
+  if (btnSsApply) {
+    btnSsApply.onclick = async () => {
+      btnSsApply.disabled = true;
+      try {
+        const r = await api('/api/load-order/smart-sort', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId, dryRun: false })
+        });
+        if (r && r.ok) {
+          renderSmartSortReport(r);
+          showToast(t('smartsort.toast.applied', { moved: r.movedCount || 0 }));
+          await loadLayers(false, { skipSidePanels: true });
+        } else {
+          showToast(t('autosort.toast.fail'));
+        }
+      } catch (_) {
+        showToast(t('autosort.toast.fail'));
+      } finally {
+        btnSsApply.disabled = false;
+      }
+    };
+  }
+
+  // ---- V1.5.0: NATIVE .STRATUMLIST MODPACK STUDIO (ZERO-DMCA EXPORT & ANTI-R11 INSTALL) ----
+  function switchSlistTab(which) {
+    const tExp = document.getElementById('slistTabExport');
+    const tIns = document.getElementById('slistTabInstall');
+    const pExp = document.getElementById('slistPaneExport');
+    const pIns = document.getElementById('slistPaneInstall');
+    if (tExp) tExp.classList.toggle('active', which === 'export');
+    if (tIns) tIns.classList.toggle('active', which === 'install');
+    if (pExp) pExp.classList.toggle('active', which === 'export');
+    if (pIns) pIns.classList.toggle('active', which === 'install');
+  }
+
+  function openStratumListModal() {
+    if (state.settingsOpen) closeSettings();
+    if (state.forkModalOpen) closeForkModal();
+    if (state.toolsModalOpen) closeToolsModal();
+    if (state.tweakModalOpen) closeTweakModal();
+    if (state.patcherModalOpen) closePatcherModal();
+    if (state.forgeModalOpen) closeForgeModal();
+    if (state.smartSortModalOpen) closeSmartSortModal();
+    state.stratumListModalOpen = true;
+    document.getElementById('monolithShell').classList.add('settings-open');
+    const st = document.getElementById('stratumListStage');
+    if (st) { st.classList.add('open'); st.setAttribute('aria-hidden', 'false'); }
+
+    const activeProf = (state.allProfiles || []).find(p => p.id === state.activeProfileId);
+    const nameEl = document.getElementById('slistPackName');
+    const dirEl  = document.getElementById('slistTargetGameDir');
+    if (nameEl && activeProf && !nameEl.value) nameEl.value = activeProf.displayName || activeProf.name || 'MyModpack';
+    if (dirEl && activeProf && activeProf.gameDir && !dirEl.value) dirEl.value = activeProf.gameDir;
+  }
+  function closeStratumListModal() {
+    state.stratumListModalOpen = false;
+    if (!state.settingsOpen && !state.forkModalOpen && !state.toolsModalOpen && !state.tweakModalOpen && !state.patcherModalOpen && !state.forgeModalOpen && !state.smartSortModalOpen) {
+      document.getElementById('monolithShell').classList.remove('settings-open');
+    }
+    const st = document.getElementById('stratumListStage');
+    if (st) { st.classList.remove('open'); st.setAttribute('aria-hidden', 'true'); }
+  }
+
+  const btnSlistOpen = document.getElementById('archStratumListBtn');
+  if (btnSlistOpen) btnSlistOpen.onclick = openStratumListModal;
+  const btnSlistClose = document.getElementById('stratumListCloseBtn');
+  if (btnSlistClose) btnSlistClose.onclick = closeStratumListModal;
+  const btnSlistDone = document.getElementById('stratumListDoneBtn');
+  if (btnSlistDone) btnSlistDone.onclick = closeStratumListModal;
+  const slistBg = document.getElementById('stratumListBackdrop');
+  if (slistBg) slistBg.onclick = closeStratumListModal;
+  const btnSlistTabExp = document.getElementById('slistTabExport');
+  if (btnSlistTabExp) btnSlistTabExp.onclick = () => switchSlistTab('export');
+  const btnSlistTabIns = document.getElementById('slistTabInstall');
+  if (btnSlistTabIns) btnSlistTabIns.onclick = () => switchSlistTab('install');
+
+  const btnSlistCompile = document.getElementById('slistCompileBtn');
+  if (btnSlistCompile) {
+    btnSlistCompile.onclick = async () => {
+      const resEl = document.getElementById('slistExportResult');
+      btnSlistCompile.disabled = true;
+      try {
+        const r = await api('/api/stratumlist/compile', {
+          method: 'POST',
+          body: JSON.stringify({
+            profileId: state.activeProfileId,
+            packName: (document.getElementById('slistPackName')?.value || '').trim(),
+            version: (document.getElementById('slistPackVer')?.value || '1.0.0').trim(),
+            author: (document.getElementById('slistPackAuthor')?.value || 'Author').trim(),
+            description: (document.getElementById('slistPackDesc')?.value || '').trim()
+          })
+        });
+        if (r && r.ok) {
+          if (resEl) {
+            resEl.innerHTML = `<div class="slist-ok-card">
+              <strong>✓ ${escHtml(t('slist.res.compiled'))}</strong>
+              <div><code>${escHtml(r.outPath)}</code> (${formatBytes(r.outputBytes || 0)})</div>
+              <div>SHA-256: <code>${escHtml((r.manifestSha256 || '').slice(0, 24))}…</code> • Mods: ${r.modsExported || 0} • Archives: ${r.archivesMatched || 0} • Patches: ${r.inlineFilesEmbedded || 0} • Locks: ${r.lockedPluginsCount || 0}</div>
+            </div>`;
+          }
+          showToast(t('slist.toast.compiled', { mods: r.modsExported || 0 }));
+        } else {
+          showToast(t('slist.toast.fail', { err: (r && r.error) || 'error' }));
+        }
+      } catch (e) {
+        showToast(t('slist.toast.fail', { err: (e && e.message) || 'error' }));
+      } finally {
+        btnSlistCompile.disabled = false;
+      }
+    };
+  }
+
+  const btnSlistInspect = document.getElementById('slistInspectBtn');
+  if (btnSlistInspect) {
+    btnSlistInspect.onclick = async () => {
+      const listPath = (document.getElementById('slistInputPath')?.value || '').trim();
+      const resEl = document.getElementById('slistInstallResult');
+      if (!listPath) { showToast(t('slist.toast.needPath')); return; }
+      btnSlistInspect.disabled = true;
+      try {
+        const r = await api('/api/stratumlist/inspect', {
+          method: 'POST',
+          body: JSON.stringify({ listPath })
+        });
+        if (r && r.ok && resEl) {
+          const intBadge = r.integrityOk ? '✓ SHA-256 OK' : '⚠ INTEGRITY MISMATCH';
+          resEl.innerHTML = `<div class="slist-ok-card ${r.integrityOk ? '' : 'warn'}">
+            <strong>${escHtml(r.name)} v${escHtml(r.version)} — ${escHtml(r.gameName || r.engineId)} (${intBadge})</strong>
+            <div>Author: ${escHtml(r.author)} • Mods: ${r.totalMods || 0} • Cached: ${r.matchedInCache || 0} • Inline patches: ${r.inlinePatches || 0} • Missing: ${r.missingDownloads || 0}</div>
+          </div>`;
+        }
+      } catch (e) {
+        showToast(t('slist.toast.fail', { err: (e && e.message) || 'error' }));
+      } finally {
+        btnSlistInspect.disabled = false;
+      }
+    };
+  }
+
+  const btnSlistInstall = document.getElementById('slistInstallBtn');
+  if (btnSlistInstall) {
+    btnSlistInstall.onclick = async () => {
+      const listPath   = (document.getElementById('slistInputPath')?.value || '').trim();
+      const targetSlug = (document.getElementById('slistTargetSlug')?.value || '').trim();
+      const gameDir    = (document.getElementById('slistTargetGameDir')?.value || '').trim();
+      const resEl      = document.getElementById('slistInstallResult');
+      if (!listPath || !gameDir) { showToast(t('slist.toast.needPath')); return; }
+      btnSlistInstall.disabled = true;
+      try {
+        const r = await api('/api/stratumlist/install', {
+          method: 'POST',
+          body: JSON.stringify({ listPath, targetSlug, gameDir })
+        });
+        if (r && r.ok) {
+          if (resEl) {
+            resEl.innerHTML = `<div class="slist-ok-card">
+              <strong>✓ ${escHtml(r.upgraded ? t('slist.res.upgraded') : t('slist.res.installed'))}</strong>
+              <div>Mods: ${r.modsInstalled || 0} • Extracted: ${r.archivesExtracted || 0} • Patches: ${r.inlineFilesRestored || 0} • Preserved User Fork: ${r.preservedForkLayers || 0}</div>
+            </div>`;
+          }
+          showToast(t('slist.toast.installed', { fork: r.preservedForkLayers || 0 }));
+          if (r.profileId) await loadProfiles(r.profileId);
+        } else {
+          showToast(t('slist.toast.fail', { err: (r && r.error) || 'error' }));
+        }
+      } catch (e) {
+        showToast(t('slist.toast.fail', { err: (e && e.message) || 'error' }));
+      } finally {
+        btnSlistInstall.disabled = false;
       }
     };
   }

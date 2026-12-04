@@ -3,6 +3,7 @@
 #include "../../core/version.h"
 #include "../../core/pack/pack_crypto.h"
 #include "../../core/pack/pack_json.h"
+#include "../../core/pack/stratum_list.h"
 #include "../../core/pack/tes4_masters.h"
 #include "../../core/crash/crash_radar.h"
 #include "../../core/engines/engine_adapter.h"
@@ -10,6 +11,8 @@
 #include "../../core/engines/engine_doctor.h"
 #include "../../core/engines/turbo_archive.h"
 #include "../../core/engines/conflict_patcher.h"
+#include "../../core/engines/tool_hub.h"
+#include "../../core/engines/smart_sorter.h"
 #include "../../core/engines/migrator.h"
 #include "../../core/config/config_overlay.h"
 #include "../../core/config/tweak_studio.h"
@@ -6574,6 +6577,618 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["ok"] = ok;
         if (!rErr.empty()) resp["error"] = rErr;
         SendHttpResponse(s, ok ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    // ==================== V1.5.0 "FORGE": TOOL HUB (AUTO-DOWNLOAD & AUTO-BIND GITHUB RELEASES) ====================
+    if (path == "/api/toolhub/catalog" && method == "GET") {
+        ProfileInfo pi;
+        std::string engineId = query["engineId"];
+        std::wstring profDir;
+        if (!query["profileId"].empty() && FindProfileById(workspaceRoot_, query["profileId"], pi)) {
+            engineId = pi.engineId;
+            profDir  = pi.profileDir;
+        }
+        if (engineId.empty()) engineId = "fallout4";
+        auto adapter = stratum::engines::CreateAdapterById(engineId, workspaceRoot_);
+        std::string arch = adapter ? adapter->Archetype() : "generic";
+        auto items = stratum::engines::ListToolHubForProfile(workspaceRoot_, profDir, engineId, arch);
+
+        JsonValue::Array arr;
+        for (const auto& t : items) {
+            JsonValue::Object o;
+            o["id"]               = t.id;
+            o["name"]             = t.name;
+            o["category"]         = t.category;
+            o["installMode"]      = t.installMode;
+            o["githubRepo"]       = t.githubRepo;
+            o["recommended"]      = t.recommended;
+            o["homepageUrl"]      = t.homepageUrl;
+            o["descEn"]           = t.descEn;
+            o["descRu"]           = t.descRu;
+            o["installed"]        = t.installed;
+            o["installedVersion"] = t.installedVersion;
+            o["installedPath"]    = t.installedPath;
+            arr.push_back(std::move(o));
+        }
+        JsonValue::Object resp;
+        resp["ok"]        = true;
+        resp["engineId"]  = engineId;
+        resp["archetype"] = arch;
+        resp["tools"]     = std::move(arr);
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/toolhub/install" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid        = jb.get("profileId")       ? jb.get("profileId")->asString()       : "";
+        std::string toolId     = jb.get("toolId")          ? jb.get("toolId")->asString()          : "";
+        std::string apiBaseOvr = jb.get("overrideApiBase") ? jb.get("overrideApiBase")->asString() : "";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        auto adapter = stratum::engines::CreateAdapterById(pi.engineId, workspaceRoot_);
+        std::string arch = adapter ? adapter->Archetype() : "generic";
+        auto res = stratum::engines::InstallToolFromHub(workspaceRoot_, pi.profileDir, pi.engineId, arch, toolId, apiBaseOvr);
+
+        if (res.ok) {
+            if (res.installMode == "tool_exe" && !res.resolvedExePath.empty()) {
+                auto custom = LoadCustomVfsTools(pi.profileDir);
+                bool updated = false;
+                for (auto& ct : custom) {
+                    if (ct.id == "hub_" + res.toolId) {
+                        ct.name     = res.name;
+                        ct.exePath  = res.resolvedExePath;
+                        ct.args     = res.defaultArgs;
+                        ct.category = res.category;
+                        updated = true;
+                        break;
+                    }
+                }
+                if (!updated) {
+                    VfsToolEntry te;
+                    te.id           = "hub_" + res.toolId;
+                    te.name         = res.name;
+                    te.exePath      = res.resolvedExePath;
+                    te.args         = res.defaultArgs;
+                    te.category     = res.category;
+                    te.autoDetected = false;
+                    custom.push_back(std::move(te));
+                }
+                SaveCustomVfsTools(pi.profileDir, custom);
+            } else if (res.installMode == "mod_layer" && !res.mountedLayerDir.empty()) {
+                auto layers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
+                std::wstring mW = Utf8ToWide(res.mountedLayerDir);
+                bool exists = false;
+                for (auto& l : layers) {
+                    if (_wcsicmp(l.path.c_str(), mW.c_str()) == 0) { l.enabled = true; exists = true; break; }
+                }
+                if (!exists) {
+                    RawLayerEntry nl;
+                    nl.path    = mW;
+                    nl.enabled = true;
+                    nl.isFork  = true;
+                    layers.insert(layers.begin(), std::move(nl));
+                }
+                RewriteDataRootLayers(pi.profilePath, layers, pi.dataDir);
+                InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
+            }
+        }
+
+        JsonValue::Object resp;
+        resp["ok"]              = res.ok;
+        resp["toolId"]          = res.toolId;
+        resp["name"]            = res.name;
+        resp["installMode"]     = res.installMode;
+        resp["version"]         = res.version;
+        resp["assetName"]       = res.assetName;
+        resp["sha256"]          = res.sha256;
+        resp["bytes"]           = res.bytes;
+        resp["installedDir"]    = res.installedDir;
+        resp["resolvedExePath"] = res.resolvedExePath;
+        resp["mountedLayerDir"] = res.mountedLayerDir;
+        if (!res.error.empty()) resp["error"] = res.error;
+        SendHttpResponse(s, res.ok ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    // ==================== V1.5.0 "FORGE": SMART SORTER v2 (FORMID CONFLICT GRAPH + LOCK PINS + DRY-RUN) ====================
+    if (path == "/api/load-order/locks" && method == "GET") {
+        ProfileInfo pi;
+        if (!FindProfileById(workspaceRoot_, query["profileId"], pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        auto locks = stratum::engines::LoadLockedItems(pi.profileDir);
+        JsonValue::Array arr;
+        for (const auto& lk : locks) arr.push_back(lk);
+        JsonValue::Object resp;
+        resp["ok"]     = true;
+        resp["locked"] = std::move(arr);
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/load-order/locks" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        std::set<std::string> locks;
+        if (const auto* arr = jb.get("locked"); arr && arr->isArray()) {
+            for (const auto& v : arr->asArray()) {
+                if (v.isString() && !v.asString().empty()) locks.insert(ToLowerAsciiStr(v.asString()));
+            }
+        }
+        bool saved = stratum::engines::SaveLockedItems(pi.profileDir, locks);
+        JsonValue::Object resp;
+        resp["ok"]          = saved;
+        resp["lockedCount"] = static_cast<uint64_t>(locks.size());
+        SendHttpResponse(s, saved ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/load-order/smart-sort" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        bool dryRun     = jb.get("dryRun") ? jb.get("dryRun")->asBool() : true;
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+
+        auto locks = stratum::engines::LoadLockedItems(pi.profileDir);
+        auto adapter = stratum::engines::CreateAdapterById(pi.engineId, workspaceRoot_);
+        std::string loFmt = adapter ? adapter->LoadOrderFormat() : pi.loadOrderFormat;
+        stratum::engines::SmartSortReport rep;
+        std::string snapId;
+
+        if (loFmt == "bethesda_plugins_txt") {
+            std::wstring loPath = !pi.appDataProfileDir.empty() ? (pi.appDataProfileDir + L"\\plugins.txt") : adapter->ProfileLoadOrderPath(pi.profileDir);
+            auto entries = adapter->ParseLoadOrder(loPath);
+            auto scan = GetOrScanProfile(pi, true);
+
+            // Resolve physical disk path per plugin: vanilla Data -> active VFS layers -> overwrite\Data
+            std::unordered_map<std::string, std::wstring> pluginPaths;
+            auto indexDirPlugins = [&](const std::wstring& dir) {
+                if (dir.empty()) return;
+                WIN32_FIND_DATAW fd{};
+                HANDLE h = FindFirstFileExW(ToLongPathW(dir + L"\\*").c_str(), FindExInfoBasic, &fd,
+                                            FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+                if (h == INVALID_HANDLE_VALUE) return;
+                do {
+                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+                    std::string low = ToLowerAsciiStr(WideToUtf8(fd.cFileName));
+                    if (IsBethesdaPluginExt(low)) pluginPaths[low] = dir + L"\\" + fd.cFileName;
+                } while (FindNextFileW(h, &fd));
+                FindClose(h);
+            };
+            indexDirPlugins(pi.dataDir);
+            if (scan) {
+                for (const auto& ent : scan->vfsIndex.entries) {
+                    if (ent.modMetaIdx >= scan->vfsIndex.mods.size()) continue;
+                    if (ent.relOrig.find('\\') != std::string::npos || ent.relOrig.find('/') != std::string::npos) continue;
+                    std::string low = ToLowerAsciiStr(ent.relOrig);
+                    if (IsBethesdaPluginExt(low)) {
+                        const auto& mod = scan->vfsIndex.mods[ent.modMetaIdx];
+                        if (!mod.rootDir.empty()) pluginPaths[low] = mod.rootDir + L"\\" + Utf8ToWide(ent.relOrig);
+                    }
+                }
+            }
+            indexDirPlugins(pi.overwriteData);
+
+            std::vector<stratum::engines::SmartSortInputItem> inputs;
+            std::unordered_map<std::string, bool> enabledMap;
+            for (const auto& e : entries) {
+                stratum::engines::SmartSortInputItem it;
+                it.name    = e.name;
+                it.enabled = e.enabled;
+                std::string low = ToLowerAsciiStr(e.name);
+                enabledMap[low] = e.enabled;
+                auto pit = pluginPaths.find(low);
+                if (pit != pluginPaths.end()) it.diskPath = pit->second;
+                inputs.push_back(std::move(it));
+            }
+            rep = stratum::engines::SmartSortCreationPlugins(pi.engineId, inputs, locks, dryRun);
+            if (rep.ok && !dryRun && rep.movedCount > 0) {
+                CreateSnapshot(pi, "Pre-SmartSort", snapId);
+                std::vector<stratum::engines::LoadOrderEntry> newLo;
+                int ord = 0;
+                for (const auto& nm : rep.sortedOrder) {
+                    std::string low = ToLowerAsciiStr(nm);
+                    newLo.push_back(stratum::engines::LoadOrderEntry{ nm, enabledMap.count(low) ? enabledMap[low] : true, ++ord });
+                }
+                adapter->WriteLoadOrder(loPath, newLo);
+                InvalidateProfileScan(pi.id, false);
+            }
+        } else if (loFmt == "bannerlord_launcher_xml" || loFmt == "bannerlord_submodule_xml") {
+            auto layers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
+            std::vector<stratum::engines::SmartSortInputItem> inputs;
+            std::unordered_map<std::string, std::vector<RawLayerEntry>> byLow;
+            for (const auto& l : layers) {
+                size_t sl = l.path.find_last_of(L"\\/");
+                std::string nm = WideToUtf8((sl == std::wstring::npos) ? l.path : l.path.substr(sl + 1));
+                stratum::engines::SmartSortInputItem it;
+                it.name     = nm;
+                it.enabled  = l.enabled;
+                it.diskPath = l.path;
+                byLow[ToLowerAsciiStr(nm)].push_back(l);
+                inputs.push_back(std::move(it));
+            }
+            rep = stratum::engines::SmartSortBannerlordModules(inputs, locks, dryRun);
+            if (rep.ok && !dryRun && rep.movedCount > 0) {
+                CreateSnapshot(pi, "Pre-SmartSort", snapId);
+                std::vector<RawLayerEntry> reordered;
+                std::unordered_map<std::string, size_t> cursor;
+                for (const auto& nm : rep.sortedOrder) {
+                    std::string low = ToLowerAsciiStr(nm);
+                    auto it = byLow.find(low);
+                    if (it != byLow.end() && cursor[low] < it->second.size()) {
+                        reordered.push_back(it->second[cursor[low]++]);
+                    }
+                }
+                RewriteDataRootLayers(pi.profilePath, reordered, pi.dataDir);
+                InvalidateProfileScan(pi.id, false);
+            }
+        } else {
+            auto layers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
+            std::vector<stratum::engines::SmartSortInputItem> inputs;
+            std::unordered_map<std::string, RawLayerEntry> byLow;
+            std::unordered_map<std::string, std::vector<std::string>> filesByLow;
+            auto walkLayerFiles = [](const std::wstring& rootDir, std::vector<std::string>& outRel) {
+                std::function<void(const std::wstring&, const std::string&, int)> walk =
+                    [&](const std::wstring& d, const std::string& pref, int depth) {
+                        if (depth > 8 || outRel.size() >= 4000) return;
+                        WIN32_FIND_DATAW fd{};
+                        HANDLE h = FindFirstFileExW(ToLongPathW(d + L"\\*").c_str(), FindExInfoBasic, &fd,
+                                                    FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+                        if (h == INVALID_HANDLE_VALUE) return;
+                        do {
+                            if (fd.cFileName[0] == L'.' &&
+                                (fd.cFileName[1] == L'\0' || (fd.cFileName[1] == L'.' && fd.cFileName[2] == L'\0'))) continue;
+                            std::wstring nm = fd.cFileName;
+                            std::string nmA = ToLowerAsciiStr(WideToUtf8(nm));
+                            std::string rel = pref.empty() ? nmA : (pref + "\\" + nmA);
+                            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                                walk(d + L"\\" + nm, rel, depth + 1);
+                            } else {
+                                if (nmA == "meta.ini" || nmA == ".stratum_tool_meta.json") continue;
+                                outRel.push_back(std::move(rel));
+                            }
+                        } while (FindNextFileW(h, &fd));
+                        FindClose(h);
+                    };
+                walk(rootDir, "", 0);
+            };
+            for (const auto& l : layers) {
+                size_t sl = l.path.find_last_of(L"\\/");
+                std::string nm = WideToUtf8((sl == std::wstring::npos) ? l.path : l.path.substr(sl + 1));
+                std::string low = ToLowerAsciiStr(nm);
+                stratum::engines::SmartSortInputItem it;
+                it.name     = nm;
+                it.enabled  = l.enabled;
+                it.diskPath = l.path;
+                byLow[low]  = l;
+                if (l.enabled) walkLayerFiles(l.path, filesByLow[low]);
+                it.fileCount = static_cast<uint32_t>(filesByLow[low].size());
+                inputs.push_back(std::move(it));
+            }
+            rep = stratum::engines::SmartSortUniversalLayers(pi.engineId, inputs, filesByLow, locks, dryRun);
+            if (rep.ok && !dryRun && rep.movedCount > 0) {
+                CreateSnapshot(pi, "Pre-SmartSort", snapId);
+                std::vector<RawLayerEntry> reordered;
+                for (const auto& nm : rep.sortedOrder) {
+                    auto it = byLow.find(ToLowerAsciiStr(nm));
+                    if (it != byLow.end()) reordered.push_back(it->second);
+                }
+                RewriteDataRootLayers(pi.profilePath, reordered, pi.dataDir);
+                InvalidateProfileScan(pi.id, false);
+            }
+        }
+
+        JsonValue::Array movesArr;
+        for (const auto& mv : rep.moves) {
+            JsonValue::Object mo;
+            mo["itemName"]        = mv.itemName;
+            mo["fromIndex"]       = static_cast<int64_t>(mv.fromIndex);
+            mo["toIndex"]         = static_cast<int64_t>(mv.toIndex);
+            mo["kind"]            = mv.kind;
+            mo["sharedConflicts"] = static_cast<uint64_t>(mv.sharedConflicts);
+            mo["reasonEn"]        = mv.reasonEn;
+            mo["reasonRu"]        = mv.reasonRu;
+            movesArr.push_back(std::move(mo));
+        }
+        JsonValue::Array missArr;
+        for (const auto& ms : rep.missingMasters) missArr.push_back(ms);
+        JsonValue::Array ordArr;
+        for (const auto& nm : rep.sortedOrder) ordArr.push_back(nm);
+
+        JsonValue::Object resp;
+        resp["ok"]                = rep.ok;
+        resp["dryRun"]            = rep.dryRun;
+        resp["engineMode"]        = rep.engineMode;
+        resp["totalItems"]        = static_cast<uint64_t>(rep.totalItems);
+        resp["movedCount"]        = static_cast<uint64_t>(rep.movedCount);
+        resp["lockedCount"]       = static_cast<uint64_t>(rep.lockedCount);
+        resp["conflictsAnalyzed"] = static_cast<uint64_t>(rep.conflictsAnalyzed);
+        resp["formIdEdgesAdded"]  = static_cast<uint64_t>(rep.formIdEdgesAdded);
+        resp["cyclesBroken"]      = static_cast<uint64_t>(rep.cyclesBroken);
+        resp["backupSnapshotId"]  = snapId;
+        resp["missingMasters"]    = std::move(missArr);
+        resp["moves"]             = std::move(movesArr);
+        resp["sortedOrder"]       = std::move(ordArr);
+        if (!rep.error.empty()) resp["error"] = rep.error;
+        SendHttpResponse(s, rep.ok ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    // ==================== V1.5.0 "FORGE": NATIVE .STRATUMLIST ZERO-DMCA MODPACK COMPILER & INSTALLER ====================
+    if (path == "/api/stratumlist/compile" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        auto adapter = stratum::engines::CreateAdapterById(pi.engineId, workspaceRoot_);
+        auto cfg = LoadOrInitSettings(workspaceRoot_);
+
+        stratum::pack::StratumListCompileOptions opt;
+        opt.packName        = jb.get("packName")    ? jb.get("packName")->asString()    : (pi.displayName.empty() ? pi.name : pi.displayName);
+        opt.version         = jb.get("version")     ? jb.get("version")->asString()     : "1.0.0";
+        opt.author          = jb.get("author")      ? jb.get("author")->asString()      : "Author";
+        opt.description     = jb.get("description") ? jb.get("description")->asString() : "";
+        opt.engineId        = pi.engineId;
+        opt.gameName        = adapter ? adapter->DisplayName() : pi.gameName;
+        opt.archetype       = adapter ? adapter->Archetype() : "generic";
+        opt.loadOrderFormat = adapter ? adapter->LoadOrderFormat() : pi.loadOrderFormat;
+        opt.profilePath     = pi.profilePath;
+        opt.profileDir      = pi.profileDir;
+        std::string dlDirStr = jb.get("downloadsCacheDir") ? jb.get("downloadsCacheDir")->asString() : cfg.casCacheDir;
+        opt.downloadsCacheDir = !dlDirStr.empty() ? Utf8ToWide(dlDirStr) : (workspaceRoot_ + L"\\downloads_cache");
+        std::string outPathStr = jb.get("outPath") ? jb.get("outPath")->asString() : "";
+        if (!outPathStr.empty()) {
+            opt.outFilePath = Utf8ToWide(outPathStr);
+        } else {
+            opt.outFilePath = workspaceRoot_ + L"\\exports\\" + Utf8ToWide(pi.slug + "_v" + opt.version + ".stratumlist");
+        }
+        if (const auto* rt = jb.get("requiredTools"); rt && rt->isArray()) {
+            for (const auto& t : rt->asArray()) if (t.isString()) opt.requiredTools.push_back(t.asString());
+        }
+
+        auto res = stratum::pack::CompileStratumList(opt);
+        JsonValue::Object resp;
+        resp["ok"]                  = res.ok;
+        resp["outPath"]             = res.outPath;
+        resp["manifestSha256"]      = res.manifestSha256;
+        resp["modsExported"]        = static_cast<uint64_t>(res.modsExported);
+        resp["filesHashed"]         = static_cast<uint64_t>(res.filesHashed);
+        resp["archivesMatched"]     = static_cast<uint64_t>(res.archivesMatched);
+        resp["inlineFilesEmbedded"] = static_cast<uint64_t>(res.inlineFilesEmbedded);
+        resp["lockedPluginsCount"]  = static_cast<uint64_t>(res.lockedPluginsCount);
+        resp["outputBytes"]         = res.outputBytes;
+        if (!res.error.empty()) resp["error"] = res.error;
+        SendHttpResponse(s, res.ok ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/stratumlist/inspect" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string listPathStr = jb.get("listPath") ? jb.get("listPath")->asString() : "";
+        if (listPathStr.empty()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"missing_listPath\"}");
+            closesocket(s);
+            return;
+        }
+        auto cfg = LoadOrInitSettings(workspaceRoot_);
+        std::string dlDirStr = jb.get("downloadsCacheDir") ? jb.get("downloadsCacheDir")->asString() : cfg.casCacheDir;
+        std::wstring dlDir   = !dlDirStr.empty() ? Utf8ToWide(dlDirStr) : (workspaceRoot_ + L"\\downloads_cache");
+
+        auto res = stratum::pack::InspectStratumList(Utf8ToWide(listPathStr), dlDir);
+        JsonValue::Object resp;
+        resp["ok"]               = res.ok;
+        resp["integrityOk"]      = res.integrityOk;
+        resp["name"]             = res.name;
+        resp["version"]          = res.version;
+        resp["author"]           = res.author;
+        resp["description"]      = res.description;
+        resp["engineId"]         = res.engineId;
+        resp["gameName"]         = res.gameName;
+        resp["archetype"]        = res.archetype;
+        resp["manifestSha256"]   = res.manifestSha256;
+        resp["totalMods"]        = static_cast<uint64_t>(res.totalMods);
+        resp["matchedInCache"]   = static_cast<uint64_t>(res.matchedInCache);
+        resp["inlinePatches"]    = static_cast<uint64_t>(res.inlinePatches);
+        resp["missingDownloads"] = static_cast<uint64_t>(res.missingDownloads);
+        JsonValue::Array rtArr, missArr;
+        for (const auto& t : res.requiredTools) rtArr.push_back(t);
+        for (const auto& m : res.missingArchiveNames) missArr.push_back(m);
+        resp["requiredTools"]       = std::move(rtArr);
+        resp["missingArchiveNames"] = std::move(missArr);
+        if (!res.error.empty()) resp["error"] = res.error;
+        SendHttpResponse(s, res.ok ? 200 : 400, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/stratumlist/install" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string listPathStr = jb.get("listPath")   ? jb.get("listPath")->asString()   : "";
+        std::string targetSlug  = jb.get("targetSlug") ? jb.get("targetSlug")->asString() : "";
+        std::string gameDirStr  = jb.get("gameDir")    ? jb.get("gameDir")->asString()    : "";
+        if (listPathStr.empty() || gameDirStr.empty()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"missing_listPath_or_gameDir\"}");
+            closesocket(s);
+            return;
+        }
+        auto cfg = LoadOrInitSettings(workspaceRoot_);
+        std::string dlDirStr = jb.get("downloadsCacheDir") ? jb.get("downloadsCacheDir")->asString() : cfg.casCacheDir;
+        std::wstring dlDir   = !dlDirStr.empty() ? Utf8ToWide(dlDirStr) : (workspaceRoot_ + L"\\downloads_cache");
+        std::wstring profRoot = stratum::engines::ResolveProfilesRoot(workspaceRoot_);
+
+        auto res = stratum::pack::InstallOrUpgradeStratumList(
+            Utf8ToWide(listPathStr), workspaceRoot_, profRoot, targetSlug, Utf8ToWide(gameDirStr), dlDir);
+        InvalidateProfileScan("", false);
+
+        JsonValue::Object resp;
+        resp["ok"]                  = res.ok;
+        resp["upgraded"]            = res.upgraded;
+        resp["profileId"]           = "custom-" + res.profileSlug;
+        resp["profileSlug"]         = res.profileSlug;
+        resp["profilePath"]         = res.profilePath;
+        resp["modsInstalled"]       = static_cast<uint64_t>(res.modsInstalled);
+        resp["archivesExtracted"]   = static_cast<uint64_t>(res.archivesExtracted);
+        resp["inlineFilesRestored"] = static_cast<uint64_t>(res.inlineFilesRestored);
+        resp["preservedForkLayers"] = static_cast<uint64_t>(res.preservedForkLayers);
+        resp["locksRestored"]       = static_cast<uint64_t>(res.locksRestored);
+        resp["missingArchives"]     = static_cast<uint64_t>(res.missingArchives);
+        if (!res.error.empty()) resp["error"] = res.error;
+        SendHttpResponse(s, res.ok ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    // ==================== V1.5.0 "FORGE": 1-CLICK HUMAN-FRIENDLY "NEW MODPACK" CREATOR ====================
+    if (path == "/api/forge/create" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string engineId   = jb.get("engineId") ? jb.get("engineId")->asString() : "";
+        std::string packName   = jb.get("packName") ? jb.get("packName")->asString() : "";
+        std::string gameDirStr = jb.get("gameDir")  ? jb.get("gameDir")->asString()  : "";
+        bool applyRecTweaks    = jb.get("applyRecommendedTweaks") ? jb.get("applyRecommendedTweaks")->asBool() : false;
+        if (engineId.empty() || packName.empty() || gameDirStr.empty()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"missing_engineId_packName_or_gameDir\"}");
+            closesocket(s);
+            return;
+        }
+        auto adapter = stratum::engines::CreateAdapterById(engineId, workspaceRoot_);
+        if (!adapter) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"unknown_engine\"}");
+            closesocket(s);
+            return;
+        }
+        std::string slug;
+        for (unsigned char c : packName) {
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') slug.push_back(static_cast<char>(c));
+            else if (c == ' ') slug.push_back('_');
+        }
+        if (slug.empty()) slug = engineId + "_forge";
+
+        std::wstring outProfPath;
+        std::string createErr;
+        bool ok = stratum::engines::CreateEngineProfileOnDisk(*adapter, workspaceRoot_, slug, Utf8ToWide(gameDirStr), outProfPath, createErr);
+        if (!ok) {
+            JsonValue::Object er;
+            er["ok"] = false;
+            er["error"] = createErr.empty() ? "forge_create_failed" : createErr;
+            SendHttpResponse(s, 400, "application/json", SerializeJson(er, 0));
+            closesocket(s);
+            return;
+        }
+        std::string rawStratum;
+        if (ReadUtf8File(outProfPath, rawStratum)) {
+            WriteUtf8File(outProfPath, "# display_name=" + packName + "\n" + rawStratum);
+        }
+
+        uint32_t tweaksApplied = 0;
+        if (applyRecTweaks) {
+            ProfileInfo pi;
+            if (FindExactProfileById(workspaceRoot_, "custom-" + slug, pi)) {
+                stratum::config::TweakTargetContext tctx;
+                tctx.workspaceRoot     = workspaceRoot_;
+                tctx.profileDir        = pi.profileDir;
+                tctx.docsProfileDir    = pi.docsProfileDir;
+                tctx.appDataProfileDir = pi.appDataProfileDir;
+                tctx.overwriteRoot     = pi.profileDir + L"\\overwrite\\Root";
+                tctx.engineId          = pi.engineId;
+                tctx.archetype         = adapter->Archetype();
+                tctx.tweakProfile      = adapter->TweakProfile();
+                std::string schJson, schErr;
+                if (stratum::config::BuildTweakStudioStateJson(tctx, schJson, schErr)) {
+                    JsonValue sj; std::string perr;
+                    if (ParseJson(schJson, sj, perr) && sj.isObject()) {
+                        if (const auto* presets = sj.get("presets"); presets && presets->isArray() && !presets->asArray().empty()) {
+                            const auto& firstP = presets->asArray()[0];
+                            if (const auto* pv = firstP.get("values"); pv && pv->isObject()) {
+                                std::map<std::string, std::string> vals;
+                                for (const auto& kv : pv->asObject()) {
+                                    if (kv.second.isString()) vals[kv.first] = kv.second.asString();
+                                    else if (kv.second.isBool()) vals[kv.first] = kv.second.asBool() ? "1" : "0";
+                                    else if (std::holds_alternative<int64_t>(kv.second.data)) vals[kv.first] = std::to_string(std::get<int64_t>(kv.second.data));
+                                }
+                                auto tres = stratum::config::ApplyTweakStudioValues(tctx, vals);
+                                tweaksApplied = tres.appliedKeys;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        InvalidateProfileScan("", false);
+
+        JsonValue::Object resp;
+        resp["ok"]            = true;
+        resp["profileId"]     = "custom-" + slug;
+        resp["profileSlug"]   = slug;
+        resp["displayName"]   = packName;
+        resp["engineId"]      = adapter->Id();
+        resp["archetype"]     = adapter->Archetype();
+        resp["tweaksApplied"] = static_cast<uint64_t>(tweaksApplied);
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
         closesocket(s);
         return;
     }

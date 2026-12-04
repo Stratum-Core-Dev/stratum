@@ -136,7 +136,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Turbo VFS v3 (16-thread Async Hyper-Prewarm + self-learning boot_hotset.idx cutting cold antivirus stall up to 11x with ZERO AV exclusions + SHM v3 zero-syscall metadata & 4,000-layer RAM directory cache), Catalog v2 expanding support to 59+ games across 12 engine archetypes with Roaming/LocalLow isolation and dynamic per-engine tools, built-in STRATUM Tweak Studio (universal non-destructive BethINI/UE/REDengine/BepInEx tweaker with presets & 1-click revert), and built-in STRATUM Native Conflict Patcher (universal 3-way JSON/INI/CFG/YAML merger for all engines + native C++20 TES4 LVLI/LVLN/LVSP/FLST binary merger into 0-slot ESP-FE)."
+    changelogEn    = "STRATUM v$version ($Channel) — 'FORGE' Release: 1-click Modpack Forge wizard for all 59+ games (12 engine archetypes), Official Tool Hub (24 open-source modding tools fetched directly from authors' GitHub Releases with CNG SHA-256 verification and automatic VFS/layer binding), STRATUM Smart Sorter v2 (binary TES4 FormID conflict graph + Bannerlord SubModule DAG + universal file-conflict sorter + Minimal-Move algorithm + Lock Pins + Dry-Run preview with Time Machine backup), native Zero-DMCA .stratumlist modpack compiler & Anti-Rule-11 upgrader (SHA-256 tamper detection, preserves 100% of User Fork layers & saves), and Turbo VFS v3.1 (32,768 boot_hotset.idx prewarm cap — live-verified 1:01 Defender ON == 1:01 AV OFF on 4,007-mod Skyrim SE OmenRim with ZERO AV exclusions)."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

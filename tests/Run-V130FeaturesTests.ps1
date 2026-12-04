@@ -64,8 +64,8 @@ Assert-Check $allLocOk "L1: All 8 locale packs have 100% key parity ($($enKeys.C
 
 $htmlRaw = Get-Content "$root\ui\web\index.html" -Raw -Encoding UTF8
 $jsRaw   = Get-Content "$root\ui\web\app.js" -Raw -Encoding UTF8
-Assert-Check ($htmlRaw -match 'id="archToolsBtn"' -and $htmlRaw -match 'id="archAutoSortBtn"' -and $htmlRaw -match 'id="toolsStage"' -and $jsRaw -match "addEventListener\('dragstart'" -and $jsRaw -match '/api/load-order/auto-sort') `
-    "L2: Native Alien Monolith UI wires VFS Tools modal, Auto-Sort button, and Mod Drag-and-Drop"
+Assert-Check ($htmlRaw -match 'id="archToolsBtn"' -and $htmlRaw -match 'id="archAutoSortBtn"' -and $htmlRaw -match 'id="toolsStage"' -and $jsRaw -match "addEventListener\('dragstart'" -and $jsRaw -match '/api/load-order/(auto-sort|smart-sort)') `
+    "L2: Native Alien Monolith UI wires VFS Tools modal, Auto-Sort/Smart Sorter button, and Mod Drag-and-Drop"
 
 $origUrlContent = if (Test-Path $urlFile) { [IO.File]::ReadAllText($urlFile) } else { $null }
 $uiProc = $null

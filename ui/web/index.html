@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>STRATUM — Virtual Strata Engine</title>
   <link rel="icon" type="image/x-icon" href="/assets/stratum.ico" />
-  <link rel="stylesheet" href="/styles.css?v=125" />
+  <link rel="stylesheet" href="/styles.css?v=150" />
 </head>
 <body>
   <!-- Milled Basalt Titanium Outer Monolith Chassis -->
@@ -248,10 +248,12 @@
                 <button class="filter-pill" data-filter="conflicts" data-i18n="arch.filter.conflicts">CONFLICTS</button>
                 <button class="filter-pill" data-filter="f4se" data-i18n="arch.filter.f4se">F4SE</button>
                 <button class="clean-test-btn" id="btnCleanTestMode" data-i18n="fork.clean.btnOff" data-i18n-title="fork.clean.tip">🧪 Clean Test</button>
-                <button class="action-btn violet small" id="archToolsBtn" data-i18n-title="tools.btn.open" title="VFS Tools">🛠</button>
+                <button class="action-btn gold small" id="forgeNewPackBtn" data-i18n-title="forge.btn.open" title="New Modpack Forge">✨</button>
+                <button class="action-btn violet small" id="archToolsBtn" data-i18n-title="tools.btn.open" title="VFS Tools &amp; Tool Hub">🛠</button>
                 <button class="action-btn cyan small" id="archTweakStudioBtn" data-i18n-title="tweak.btn.open" title="STRATUM Tweak Studio">🎛</button>
                 <button class="action-btn emerald small" id="archPatcherBtn" data-i18n-title="patcher.btn.open" title="STRATUM Native Conflict Patcher">🧩</button>
-                <button class="action-btn ghost small" id="archAutoSortBtn" data-i18n-title="autosort.btn.tip" title="Auto-Sort Load Order">⇅</button>
+                <button class="action-btn ghost small" id="archAutoSortBtn" data-i18n-title="smartsort.btn.open" title="STRATUM Smart Sorter v2">⇅</button>
+                <button class="action-btn cyan small" id="archStratumListBtn" data-i18n-title="slist.btn.open" title=".stratumlist Modpack Studio">📦</button>
                 <button class="action-btn cyan small" id="archDisplayBtn" data-i18n-title="display.btn.open" title="Экран и графика">🖥</button>
                 <button class="action-btn ghost small" id="archSavesBtn" data-i18n-title="saves.btn.open" title="Сохранения">💾</button>
                 <button class="fork-add-btn" id="btnOpenForkModal" data-i18n="arch.btn.addFork">+ Fork Mod</button>
@@ -1365,6 +1367,16 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
             <div class="loading-state" data-i18n="tools.modal.scanning">Scanning game &amp; VFS strata for modding tools...</div>
           </div>
 
+          <div class="toolhub-section">
+            <div class="toolhub-head">
+              <span class="srow-label" data-i18n="toolhub.title">Official Auto-Install Tool Hub (GitHub Releases)</span>
+              <span class="toolhub-badge" id="toolHubEngineBadge">ALL ENGINES</span>
+            </div>
+            <div class="toolhub-grid" id="vfsToolHubList">
+              <div class="loading-state" data-i18n="toolhub.loading">Loading compatible tools for this engine...</div>
+            </div>
+          </div>
+
           <div class="vfs-tools-add-box">
             <div class="srow-label" data-i18n="tools.modal.addTitle">Add Custom Executable (.exe)</div>
             <div class="fork-path-input-row" style="margin-top:6px">
@@ -1452,6 +1464,148 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
             <button class="action-btn amber small" id="patcherRevertBtn" data-i18n="patcher.btn.revert">↩ Remove Patch</button>
             <button class="action-btn ghost small" id="patcherRescanBtn" data-i18n="patcher.btn.rescan">↻ Analyze</button>
             <button class="action-btn emerald small" id="patcherBuildBtn" data-i18n="patcher.btn.build">⚡ Build Merged Patch</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
+    <!-- =========================================================================
+         V1.5.0: 3D EMERGING MODPACK FORGE WIZARD ("+ NEW MODPACK" FOR HUMANS!)
+         ========================================================================= -->
+    <div class="settings-stage fork-stage" id="forgeStage" aria-hidden="true">
+      <div class="settings-backdrop" id="forgeBackdrop"></div>
+      <section class="settings-monolith fork-monolith forge-monolith" id="forgeModal" role="dialog" aria-modal="true">
+        <div class="settings-beam"></div>
+        <header class="settings-header">
+          <div class="settings-title-block">
+            <div class="settings-eyebrow" data-i18n="forge.modal.eyebrow">STRATUM FORGE • BUILD YOUR OWN MODPACK</div>
+            <h2 class="settings-h2" data-i18n="forge.modal.title">Create a New Modpack</h2>
+            <p class="settings-sub" data-i18n="forge.modal.sub">Pick any of 59+ games, give your pack a name, and STRATUM automatically prepares isolated saves, configs, Tweak Studio presets, and engine-specific tools.</p>
+          </div>
+          <button class="settings-close-btn" id="forgeCloseBtn" data-i18n-title="win.close" title="Close">✕</button>
+        </header>
+
+        <div class="fork-modal-body forge-modal-body">
+          <div class="forge-step-block">
+            <div class="srow-label" data-i18n="forge.step1">1. Choose Game (59+ Supported Titles)</div>
+            <input type="text" class="search-input" id="forgeGameSearch" data-i18n-placeholder="forge.searchPlaceholder" placeholder="Search Skyrim, Bannerlord, Cyberpunk, Palworld, Elden Ring..." style="margin-top:6px;width:100%" />
+            <div class="forge-games-grid" id="forgeGamesGrid"></div>
+          </div>
+
+          <div class="forge-step-block">
+            <div class="srow-label" data-i18n="forge.step2">2. Modpack Name &amp; Game Folder</div>
+            <div class="forge-fields-grid">
+              <input type="text" class="search-input" id="forgePackName" data-i18n-placeholder="forge.namePlaceholder" placeholder="My Ultimate Modpack" />
+              <input type="text" class="search-input" id="forgeGameDir" data-i18n-placeholder="forge.dirPlaceholder" placeholder="Game install directory (auto-filled when detected)" />
+            </div>
+            <label class="forge-check-row">
+              <input type="checkbox" id="forgeApplyTweaks" checked />
+              <span data-i18n="forge.optTweaks">Apply recommended safe engine settings via Tweak Studio (non-destructive, 1-click revert)</span>
+            </label>
+          </div>
+        </div>
+
+        <footer class="settings-footer">
+          <span class="settings-ver" id="forgeSelectedMeta">Zero-Copy Isolated Profile • Steam Stays Clean</span>
+          <div class="settings-footer-actions">
+            <button class="action-btn ghost small" id="forgeCancelBtn" data-i18n="win.close">Close</button>
+            <button class="action-btn emerald small" id="forgeCreateBtn" data-i18n="forge.btn.create">✨ Create Modpack</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
+    <!-- =========================================================================
+         V1.5.0: 3D EMERGING SMART SORTER v2 MODAL (FORMID GRAPH + LOCK PINS + DRY-RUN)
+         ========================================================================= -->
+    <div class="settings-stage fork-stage" id="smartSortStage" aria-hidden="true">
+      <div class="settings-backdrop" id="smartSortBackdrop"></div>
+      <section class="settings-monolith fork-monolith smartsort-monolith" id="smartSortModal" role="dialog" aria-modal="true">
+        <div class="settings-beam"></div>
+        <header class="settings-header">
+          <div class="settings-title-block">
+            <div class="settings-eyebrow" data-i18n="smartsort.modal.eyebrow">STRATUM SMART SORTER v2 • MINIMAL-MOVE + LOCK PINS</div>
+            <h2 class="settings-h2" data-i18n="smartsort.modal.title">Smart Load Order Preview</h2>
+            <p class="settings-sub" data-i18n="smartsort.modal.sub">Analyzes real binary FormID / SubModule / file conflicts without scrambling unrelated mods. Lock your base modlist with 🔒 so it never breaks!</p>
+          </div>
+          <button class="settings-close-btn" id="smartSortCloseBtn" data-i18n-title="win.close" title="Close">✕</button>
+        </header>
+
+        <div class="fork-modal-body smartsort-modal-body">
+          <div class="patcher-kpi-strip" id="smartSortKpiStrip"></div>
+          <div class="smartsort-lock-bar">
+            <button class="action-btn cyan small" id="smartSortLockAllBtn" data-i18n="smartsort.btn.lockAll">🔒 Lock Current Order</button>
+            <button class="action-btn ghost small" id="smartSortUnlockAllBtn" data-i18n="smartsort.btn.unlockAll">🔓 Unlock All</button>
+            <button class="action-btn ghost small" id="smartSortPreviewBtn" data-i18n="smartsort.btn.repreview">↻ Re-Analyze</button>
+          </div>
+          <div class="patcher-items-list" id="smartSortMovesList">
+            <div class="loading-state" data-i18n="smartsort.modal.analyzing">Scanning binary FormID / module conflicts...</div>
+          </div>
+        </div>
+
+        <footer class="settings-footer">
+          <span class="settings-ver" id="smartSortFooterMeta">Minimal-Move • Automatic Time Machine Backup</span>
+          <div class="settings-footer-actions">
+            <button class="action-btn ghost small" id="smartSortCancelBtn" data-i18n="win.close">Close</button>
+            <button class="action-btn emerald small" id="smartSortApplyBtn" data-i18n="smartsort.btn.apply">✓ Apply Smart Sort</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
+    <!-- =========================================================================
+         V1.5.0: 3D EMERGING .STRATUMLIST MODPACK STUDIO (ZERO-DMCA EXPORT & INSTALL)
+         ========================================================================= -->
+    <div class="settings-stage fork-stage" id="stratumListStage" aria-hidden="true">
+      <div class="settings-backdrop" id="stratumListBackdrop"></div>
+      <section class="settings-monolith fork-monolith slist-monolith" id="stratumListModal" role="dialog" aria-modal="true">
+        <div class="settings-beam"></div>
+        <header class="settings-header">
+          <div class="settings-title-block">
+            <div class="settings-eyebrow" data-i18n="slist.modal.eyebrow">STRATUM NATIVE .STRATUMLIST • ZERO-DMCA MODPACK FORMAT</div>
+            <h2 class="settings-h2" data-i18n="slist.modal.title">.stratumlist Modpack Studio</h2>
+            <p class="settings-sub" data-i18n="slist.modal.sub">Compile your profile into a single verifiable .stratumlist recipe (59+ games), or install/upgrade a .stratumlist while keeping your User Fork &amp; saves 100% intact.</p>
+          </div>
+          <button class="settings-close-btn" id="stratumListCloseBtn" data-i18n-title="win.close" title="Close">✕</button>
+        </header>
+
+        <div class="fork-modal-body slist-modal-body">
+          <div class="slist-tabs">
+            <button class="seg-btn active" id="slistTabExport" data-i18n="slist.tab.export">📦 Export My Modpack</button>
+            <button class="seg-btn" id="slistTabInstall" data-i18n="slist.tab.install">⬇ Install / Upgrade .stratumlist</button>
+          </div>
+
+          <div class="slist-pane active" id="slistPaneExport">
+            <div class="forge-fields-grid">
+              <input type="text" class="search-input" id="slistPackName" data-i18n-placeholder="slist.ph.name" placeholder="Modpack Name" />
+              <input type="text" class="search-input" id="slistPackVer" value="1.0.0" placeholder="1.0.0" />
+              <input type="text" class="search-input" id="slistPackAuthor" data-i18n-placeholder="slist.ph.author" placeholder="Author Name" />
+              <input type="text" class="search-input" id="slistPackDesc" data-i18n-placeholder="slist.ph.desc" placeholder="Short description (optional)" />
+            </div>
+            <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
+              <button class="action-btn emerald small" id="slistCompileBtn" data-i18n="slist.btn.compile">📦 Compile .stratumlist</button>
+            </div>
+            <div class="slist-result-box" id="slistExportResult"></div>
+          </div>
+
+          <div class="slist-pane" id="slistPaneInstall">
+            <div class="forge-fields-grid">
+              <input type="text" class="search-input" id="slistInputPath" data-i18n-placeholder="slist.ph.listPath" placeholder="Path to MyPack_v1.0.0.stratumlist" />
+              <input type="text" class="search-input" id="slistTargetSlug" data-i18n-placeholder="slist.ph.slug" placeholder="Profile folder name (upgrades if exists!)" />
+            </div>
+            <input type="text" class="search-input" id="slistTargetGameDir" data-i18n-placeholder="forge.dirPlaceholder" placeholder="Game install directory" style="width:100%;margin-top:8px" />
+            <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
+              <button class="action-btn cyan small" id="slistInspectBtn" data-i18n="slist.btn.inspect">🔍 Inspect Recipe</button>
+              <button class="action-btn emerald small" id="slistInstallBtn" data-i18n="slist.btn.install">⚡ Install / Upgrade (Anti-Rule-11)</button>
+            </div>
+            <div class="slist-result-box" id="slistInstallResult"></div>
+          </div>
+        </div>
+
+        <footer class="settings-footer">
+          <span class="settings-ver">SHA-256 Verified • Preserves User Fork &amp; Saves</span>
+          <div class="settings-footer-actions">
+            <button class="action-btn ghost small" id="stratumListDoneBtn" data-i18n="win.close">Close</button>
           </div>
         </footer>
       </section>
@@ -1931,7 +2085,7 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/i18n.js?v=126"></script>
-  <script src="/app.js?v=126"></script>
+  <script src="/i18n.js?v=150"></script>
+  <script src="/app.js?v=150"></script>
 </body>
 </html>

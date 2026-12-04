@@ -4,6 +4,22 @@
 
 ---
 
+## [1.5.0] — 2026-12-04 ("FORGE": Мастер создания сборок для людей, Tool Hub с автоскачиванием утилит с GitHub, Smart Sorter v2 с графом FormID и замками 🔒, родной Zero-DMCA формат .stratumlist и Turbo VFS v3.1)
+
+### Главный прорыв для создателей сборок и игроков (STRATUM Forge)
+- **Мастер «Новая сборка» (`✨`, `POST /api/forge/create`) — человеческий конструктор для ВСЕХ 59+ игр:** выбираешь любую из 59+ игр по 12 архетипам (Skyrim, Fallout 4, Bannerlord, Cyberpunk 2077, Baldur's Gate 3, Palworld, Elden Ring, S.T.A.L.K.E.R. 2 и др.), пишешь название сборки — и STRATUM за секунду создаёт чистый изолированный профиль с отдельными сохранениями, конфигами, безопасными твиками из Tweak Studio и каталогом утилит строго под выбранный движок.
+- **Official Tool Hub (`engines/tools_catalog.json` + `GET /api/toolhub/catalog` + `POST /api/toolhub/install`):** **24 официальные open-source утилиты** для всех 12 архетипов движков (`BodySlide & Outfit Studio`, `Pandora Behaviour Engine+`, `xEdit / SSEEdit / FO4Edit`, `Wrye Bash`, `BLSE`, `Harmony`, `ButterLib`, `UIExtenderEx`, `MCM`, `RED4ext`, `Cyber Engine Tweaks`, `TweakXL`, `ArchiveXL`, `BepInEx 5`, `UE4SS`, `ModEngine 2`, `BG3 Script Extender`, `SMAPI`, `REFramework` и др.) скачиваются **напрямую с официальных GitHub Releases авторов** (Zero-DMCA, проверка SHA-256 через Windows CNG, распаковка встроенным `tar.exe`) и в 1 клик **автоматически привязываются** в `stratum_tools.json` (для `.exe`-утилит) либо монтируются верхним VFS-слоем `fork_layer=` (для фреймворков вроде `Harmony` / `BepInEx` / `RED4ext`).
+- **STRATUM Smart Sorter v2 (`⇅`, `POST /api/load-order/smart-sort` + `GET/POST /api/load-order/locks`) — умнее и бережнее LOOT для ВСЕХ движков:**
+  - Потоково сканирует реальные бинарные **FormID** всех `.esm/.esp/.esl` в Creation Engine, строит направленный граф конфликтов (`Широкий оверхол → Узкий патч`) + семантические группы (ESM → фиксы → база → геймплей → освещение → патчи → `StratumMergedPatch.esp`), а также сортирует `SubModule.xml` в Bannerlord и конфликты файлов в универсальных движках (Cyberpunk, Unreal, Unity, Witcher 3).
+  - **Замки порядка (`🔒 loadorder_locks.json`):** закрепляй проверенную базу сборки на замок — сортировщик НИКОГДА не сломает и не перемешает закреплённые моды.
+  - **Алгоритм Minimal-Move + Dry-Run Preview:** двигает только то, что реально конфликтует, показывает человеческие причины каждого переноса (RU/EN) до применения и автоматически делает снапшот в Time Machine.
+- **Родной Zero-DMCA формат `.stratumlist` (`📦`, `POST /api/stratumlist/compile | inspect | install`) — свой ответ Wabbajack для всех 59+ игр:**
+  - Компилирует профиль в один компактный рецепт `.stratumlist` с канонической защитой целостности `manifestSha256` (мгновенно выявляет любую подмену байта), авто-сопоставлением архивов из `downloads_cache` + `meta.ini`, встраиванием авторских конфигов/патчей (до 512 КБ) и сохранением замков `loadorder_locks.json`.
+  - **Anti-Rule-11 установка и обновление:** при установке новой версии `.stratumlist` поверх существующего профиля STRATUM обновляет базу сборки, восстанавливает патчи и замки, но **на 100% сохраняет все личные слои `User Fork` и сохранения игрока**!
+- **Turbo VFS v3.1 (подтверждённый живой результат `1:01` на OmenRim 4 007 модов):** после живой телеметрии на OmenRim (`1:01` с включённым Windows Defender == `1:01` с отключённым антивирусом — **`0.0 с` штрафа антивируса** против прежних `1:40`, `20 645` запомненных стартовых файлов в `boot_hotset.idx`!), лимиты `kMaxHotEntries` и `kMaxPrewarmTotal` расширены до **`32 768` файлов**, а лишняя широкая `Wave 2` пропускается при наличии обученного hotset (`>= 4 000` файлов).
+
+---
+
 ## [1.4.0] — 2026-12-04 (Turbo VFS v3: Async Hyper-Prewarm + SHM v3 Metadata Cache против тормозов Defender без исключений, Catalog v2 на 59 игр по 12 архетипам, STRATUM Tweak Studio и STRATUM Native Conflict Patcher)
 
 ### Молниеносный старт без исключений антивируса (Turbo VFS v3: Async Hyper-Prewarm + SHM v3)

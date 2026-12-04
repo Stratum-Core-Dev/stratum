@@ -9,7 +9,7 @@
   <a href="#russian--описание-на-русском"><strong>Русская версия</strong></a>
 </p>
 
-> **Active Beta (`v1.4.0-beta`):** STRATUM is in **active beta development** — I am continuously testing it across real games, improving performance, and expanding modular engine support via JSON archetypes (`59+` games across `12` engine families). Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
+> **Active Beta (`v1.5.0-beta — "FORGE"`):** STRATUM is in **active beta development** — I am continuously testing it across real games, improving performance, and expanding modular engine support via JSON archetypes (`59+` games across `12` engine families). Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
 
 ---
 
@@ -44,9 +44,9 @@ I believe in **radical honesty** about what has already been live-tested in real
 
 Full hardware specifications, measurement methodology, cold vs warm cache / antivirus analysis, and reproducible synthetic benchmark instructions (`tests/Run-StratumTests.ps1`) are documented in **[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)**.
 
-Summary from live tests on Windows 11 (`Ryzen 5 7500F` / `RTX 4070` / `32 GB RAM` / `NVMe`, `2026-12-03`):
-- **Skyrim SE (`4,007` mods / `1,071` plugins / `214,078` files / `295 GB`, warm cache):** `510 ms` SHM v2 indexing, `10.66 s` to game window (vs `20.44 s` MO2 USVFS), **`0:59.04`** to Main Menu (`1:02.75` 1st run vs `1:13.36` / `1:17.39` MO2 USVFS).
-- **Fallout 4 (`1,276` mods / `1,032` plugins / `161` F4SE DLLs / `162,602` files / `318 GB`):** `StratumVFS_x64.dll` overhead (`vfsLogicMs`) measured at **`0.84–0.94 s`** across `231,181` intercepted NT syscalls (`112,237` resolved in RAM via zero-syscall negative cache); **`1:01`** total launch without synchronous loose-file AV scanning (`2:25` under cold synchronous NTFS scanning — addressed cleanly without AV exclusions via **Turbo Archive Compiler** & **Windows 11 Dev Drive**).
+Summary from live tests on Windows 11 (`Ryzen 5 7500F` / `RTX 4070` / `32 GB RAM` / `NVMe`, `2026-12-03` – `2026-12-04`):
+- **Skyrim SE (`4,007` mods / `1,071` plugins / `214,078` files / `295 GB`, ZERO antivirus exclusions):** **`1:01`** with Windows Defender **ON** == **`1:01`** with AV **OFF** (`0.0 s` antivirus stall, down from `1:40` before Turbo VFS v3!), `20,645` learned `boot_hotset.idx` files prewarmed in parallel, `0.955 s` total `vfsLogicMs` across `585,493` intercepted NT syscalls (`200,405` SHM v3 RAM attribute hits); warm launch **`0:59.04`** (`10.66 s` to game window vs `20.44 s` MO2 USVFS).
+- **Fallout 4 (`1,276` mods / `1,032` plugins / `161` F4SE DLLs / `162,602` files / `318 GB`):** `StratumVFS_x64.dll` overhead (`vfsLogicMs`) measured at **`0.84–0.94 s`** across `231,181` intercepted NT syscalls (`112,237` resolved in RAM via zero-syscall negative cache); **`1:01`** total launch without synchronous loose-file AV scanning.
 
 ---
 
@@ -69,7 +69,12 @@ Summary from live tests on Windows 11 (`Ryzen 5 7500F` / `RTX 4070` / `32 GB RAM
 - **Deep Crash Radar & Engine Doctor:** attributes crash logs (`Buffout 4`, `Crash Logger SSE`, `RED4ext`, `StratumAbort`) directly to the owning VFS mod; detects and fixes Creation Engine plugin/BA2 limits before launch; includes a non-destructive **Turbo Archive Compiler** (`Loose -> BA2 / BSA v105`) and official **Windows 11 Dev Drive (ReFS)** diagnostics (zero antivirus exclusions required).
 - **Nexus Collections Autopilot + BYOF `.wabbajack` + Octodiff:** clean-room `fomod/ModuleConfig.xml` installer with FOMOD memory, in-memory `BSDIFF40` & streaming `OCTODELTA` patching, and 8-language Nexus translation finder.
 - **Built-in STRATUM Tweak Studio & Native Conflict Patcher (All Engines):** declarative per-archetype tweaker (built-in non-destructive BethINI for Creation, `Engine.ini`/`GameUserSettings.ini` for Unreal 4/5, `UserSettings.json` for REDengine, `BepInEx.cfg` for Unity) + universal 3-way JSON/INI/CFG/YAML merger for all 59+ games and native C++20 binary TES4 `LVLI`/`LVLN`/`LVSP`/`FLST` merger into a 0-slot `ESP-FE` (`StratumMergedPatch.esp`), with 1-click Time Machine rollback.
-- **1-Click External VFS Tools, Drag-and-Drop Priority & Auto-Sort:** launch `xEdit`, `BodySlide`, `Pandora`, `DynDOLOD`, `Witcher Script Merger`, `WolvenKit`, `ModEngine 2`, `Smithbox`, `RimPy`, `FModel`, or any custom `.exe` cleanly inside `StratumVFS_x64.dll`, drag-and-drop mod order, and deterministically auto-sort plugins via binary `TES4` `MAST` / `SubModule.xml` DAGs.
+- **Modpack Forge Wizard, Official Tool Hub, Smart Sorter v2 & Native `.stratumlist` Format (`v1.5.0-beta`):**
+  - **Modpack Forge (`✨`):** human-friendly 1-click modpack creator across all 59+ games with isolated saves, configs, and recommended Tweak Studio presets.
+  - **Official Tool Hub:** 24 open-source modding tools across all 12 archetypes fetched directly from authors' GitHub Releases (SHA-256 verified) and auto-bound into VFS tools or mounted as top layers.
+  - **STRATUM Smart Sorter v2 (`⇅`):** streaming binary TES4 FormID conflict graph (`Broad -> Narrow`), Bannerlord `SubModule.xml` DAG, universal file-conflict layer sorter, **Lock Pins (`🔒`)**, **Minimal-Move** topological sort (never scrambles unrelated mods), and human-readable Dry-Run preview with automatic Time Machine backup.
+  - **Native `.stratumlist` Format (`📦`):** clean-room Zero-DMCA modpack compiler & Anti-Rule-11 installer/upgrader across all 59+ games with canonical `manifestSha256` tamper verification, `downloads_cache` archive matching, inline config/patch embedding, and 100% preservation of personal `User Fork` layers & saves on upgrades.
+- **1-Click External VFS Tools & Drag-and-Drop Priority:** launch `xEdit`, `BodySlide`, `Pandora`, `DynDOLOD`, `Witcher Script Merger`, `WolvenKit`, `ModEngine 2`, `Smithbox`, `RimPy`, `FModel`, or any custom `.exe` cleanly inside `StratumVFS_x64.dll`, and drag-and-drop mod priority effortlessly.
 - **Reproducible CI & Security Policy:** built transparently via GitHub Actions (`.github/workflows/ci-build.yml`); OTA manifests signed with ECDSA P-256; see [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
 
 ---

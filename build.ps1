@@ -81,12 +81,15 @@ if (Test-Path $uiExe) {
     '-isystem' "$root\tools\webview2\build\native\include" `
     "$root\core\pack\pack_crypto.cpp" `
     "$root\core\pack\pack_json.cpp" `
+    "$root\core\pack\stratum_list.cpp" `
     "$root\core\crash\crash_radar.cpp" `
     "$root\core\engines\engine_adapter.cpp" `
     "$root\core\engines\runtime_guard.cpp" `
     "$root\core\engines\engine_doctor.cpp" `
     "$root\core\engines\turbo_archive.cpp" `
     "$root\core\engines\conflict_patcher.cpp" `
+    "$root\core\engines\tool_hub.cpp" `
+    "$root\core\engines\smart_sorter.cpp" `
     "$root\core\engines\migrator.cpp" `
     "$root\core\config\config_overlay.cpp" `
     "$root\core\config\tweak_studio.cpp" `

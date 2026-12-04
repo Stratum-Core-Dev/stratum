@@ -102,7 +102,7 @@ const uint32_t* g_shmDirChildRefs = nullptr;
 uint32_t g_shmDirChildRefCount = 0;
 
 // Self-learning Boot Working Set recorder (lock-free, ~5 ns/open, 0 locks on hot path!)
-static constexpr uint32_t kMaxHotEntries = 24000u;
+static constexpr uint32_t kMaxHotEntries = 32768u;
 struct HotOrderEntry {
     uint16_t rootIdx;
     uint32_t fileIdx;
@@ -1851,6 +1851,11 @@ NTSTATUS NTAPI Hook_NtOpenFile(
         LogLine(L"StratumVFS_x64 FIRST_OPEN active");
         InitOverwriteCacheOnce();
     }
+    if (!g_deferredStdioChecked.exchange(true, std::memory_order_relaxed)) {
+        uint32_t crts = RaiseLoadedCrtsMaxStdio();
+        LogLine(L"StratumVFS_x64 MaxStdIO unlocked: maxStdioCrts=" + std::to_wstring(crts));
+        InitOverwriteCacheOnce();
+    }
 
     const VirtualRoot& root = g_roots[rootIdx];
     g_perfOpen.fetch_add(1, std::memory_order_relaxed);
@@ -1997,6 +2002,11 @@ NTSTATUS NTAPI Hook_NtQueryAttributesFile(NtObjectAttributes* ObjectAttributes, 
         LogLine(L"StratumVFS_x64 FIRST_OPEN active");
         InitOverwriteCacheOnce();
     }
+    if (!g_deferredStdioChecked.exchange(true, std::memory_order_relaxed)) {
+        uint32_t crts = RaiseLoadedCrtsMaxStdio();
+        LogLine(L"StratumVFS_x64 MaxStdIO unlocked: maxStdioCrts=" + std::to_wstring(crts));
+        InitOverwriteCacheOnce();
+    }
 
     std::wstring relLower = ToLowerW(relPath);
     g_perfAttr.fetch_add(1, std::memory_order_relaxed);
@@ -2050,6 +2060,11 @@ NTSTATUS NTAPI Hook_NtQueryFullAttributesFile(NtObjectAttributes* ObjectAttribut
     }
     if (!g_firstOpenLogged.exchange(true, std::memory_order_relaxed)) {
         LogLine(L"StratumVFS_x64 FIRST_OPEN active");
+        InitOverwriteCacheOnce();
+    }
+    if (!g_deferredStdioChecked.exchange(true, std::memory_order_relaxed)) {
+        uint32_t crts = RaiseLoadedCrtsMaxStdio();
+        LogLine(L"StratumVFS_x64 MaxStdIO unlocked: maxStdioCrts=" + std::to_wstring(crts));
         InitOverwriteCacheOnce();
     }
 
@@ -2317,6 +2332,11 @@ NTSTATUS NTAPI Hook_NtDeleteFile(NtObjectAttributes* ObjectAttributes) {
     }
     if (!g_firstOpenLogged.exchange(true, std::memory_order_relaxed)) {
         LogLine(L"StratumVFS_x64 FIRST_OPEN active");
+        InitOverwriteCacheOnce();
+    }
+    if (!g_deferredStdioChecked.exchange(true, std::memory_order_relaxed)) {
+        uint32_t crts = RaiseLoadedCrtsMaxStdio();
+        LogLine(L"StratumVFS_x64 MaxStdIO unlocked: maxStdioCrts=" + std::to_wstring(crts));
         InitOverwriteCacheOnce();
     }
 

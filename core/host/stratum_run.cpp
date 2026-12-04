@@ -663,7 +663,7 @@ PrewarmPlan BuildHyperPrewarmPlan(const std::vector<RootSpec>& roots,
                                   const std::vector<RootIndexData>& indices,
                                   const std::wstring& hotsetPath) {
     PrewarmPlan plan;
-    constexpr size_t kMaxPrewarmTotal = 24000;
+    constexpr size_t kMaxPrewarmTotal = 32768;
     constexpr size_t kMaxHeuristicWave = 16000;
 
     std::vector<std::vector<uint8_t>> queuedBits(roots.size());
@@ -751,8 +751,10 @@ PrewarmPlan BuildHyperPrewarmPlan(const std::vector<RootSpec>& roots,
         }
     };
     appendWave(wave1);
-    appendWave(wave2);
-    // Only include Wave 3 (pex/swf/hkx) when we don't already have a large learned hotset
+    // When we already have a strong learned hotset (>= 4000 files), don't waste prewarm bandwidth on broad Wave 2/3 guesses!
+    if (plan.fromHotset < 4000) {
+        appendWave(wave2);
+    }
     if (plan.fromHotset < 2000) {
         appendWave(wave3);
     }

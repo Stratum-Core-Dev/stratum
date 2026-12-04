@@ -42,8 +42,11 @@ if (Test-Path "$root\ui\web\assets") {
     Copy-Item "$root\ui\web\assets\*" "$distDir\ui\web\assets\" -Force
 }
 
-# 4. Copy Open Engine Catalog, Tweak Studio Schemas & Documentation
+# 4. Copy Open Engine Catalog, Tool Hub Catalog, Tweak Studio Schemas & Documentation
 Copy-Item "$root\engines\catalog.json" "$distDir\engines\catalog.json" -Force
+if (Test-Path "$root\engines\tools_catalog.json") {
+    Copy-Item "$root\engines\tools_catalog.json" "$distDir\engines\tools_catalog.json" -Force
+}
 if (Test-Path "$root\engines\tweaks") {
     New-Item -ItemType Directory -Force -Path "$distDir\engines\tweaks" | Out-Null
     Copy-Item "$root\engines\tweaks\*.json" "$distDir\engines\tweaks\" -Force

@@ -1,0 +1,486 @@
+#include "tool_hub.h"
+#include "../pack/pack_crypto.h"
+#include "../pack/pack_json.h"
+
+#include <windows.h>
+#include <winhttp.h>
+
+#include <algorithm>
+#include <functional>
+#include <sstream>
+
+using namespace stratum::pack;
+
+namespace stratum::engines {
+
+namespace {
+
+std::string ToLowA(std::string s) {
+    for (char& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
+std::wstring ToLowW(std::wstring s) {
+    for (wchar_t& c : s) if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+    return s;
+}
+
+std::string SanitizeFolderName(const std::string& raw) {
+    std::string out;
+    for (unsigned char c : raw) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == ' ' || c == '-' || c == '_' || c == '.') {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    if (out.empty()) out = "Tool";
+    return out;
+}
+
+bool FileExistsW(const std::wstring& p) {
+    DWORD a = GetFileAttributesW(ToLongPathW(p).c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+bool DirExistsW(const std::wstring& p) {
+    DWORD a = GetFileAttributesW(ToLongPathW(p).c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+std::wstring FindFirstMatchingExeRec(const std::wstring& rootDir, const std::vector<std::string>& candidates, int depth = 0) {
+    if (depth > 4 || !DirExistsW(rootDir)) return {};
+    std::vector<std::wstring> candLow;
+    for (const auto& c : candidates) candLow.push_back(ToLowW(Utf8ToWide(c)));
+
+    std::vector<std::wstring> subDirs;
+    std::wstring anyExe;
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW(ToLongPathW(rootDir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    do {
+        if (fd.cFileName[0] == L'.' &&
+            (fd.cFileName[1] == L'\0' || (fd.cFileName[1] == L'.' && fd.cFileName[2] == L'\0'))) continue;
+        std::wstring nm = fd.cFileName;
+        std::wstring full = rootDir + L"\\" + nm;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            subDirs.push_back(full);
+        } else {
+            std::wstring low = ToLowW(nm);
+            for (const auto& cl : candLow) {
+                if (low == cl) {
+                    FindClose(h);
+                    return full;
+                }
+            }
+            if (anyExe.empty() && low.ends_with(L".exe") && low.find(L"unins") == std::wstring::npos) {
+                anyExe = full;
+            }
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+
+    for (const auto& sd : subDirs) {
+        std::wstring found = FindFirstMatchingExeRec(sd, candidates, depth + 1);
+        if (!found.empty()) return found;
+    }
+    return (depth == 0) ? anyExe : std::wstring{};
+}
+
+struct HttpFetchRes {
+    bool ok = false;
+    int statusCode = 0;
+    std::string body;
+    std::string error;
+};
+
+HttpFetchRes WinHttpFetch(const std::string& url, const std::wstring& outFilePath, int maxRedirects = 6) {
+    HttpFetchRes res;
+    std::string curUrl = url;
+
+    for (int hop = 0; hop <= maxRedirects; ++hop) {
+        std::wstring wUrl = Utf8ToWide(curUrl);
+        URL_COMPONENTSW uc{};
+        uc.dwStructSize = sizeof(uc);
+        wchar_t hostBuf[256]{};
+        wchar_t pathBuf[2048]{};
+        uc.lpszHostName = hostBuf;
+        uc.dwHostNameLength = 256;
+        uc.lpszUrlPath = pathBuf;
+        uc.dwUrlPathLength = 2048;
+        if (!WinHttpCrackUrl(wUrl.c_str(), static_cast<DWORD>(wUrl.size()), 0, &uc)) {
+            res.error = "invalid_url";
+            return res;
+        }
+        bool isHttps = (uc.nScheme == INTERNET_SCHEME_HTTPS);
+        INTERNET_PORT port = uc.nPort ? uc.nPort : (isHttps ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT);
+
+        HINTERNET hSess = WinHttpOpen(L"STRATUM-ToolHub/1.5 (+https://stratum-core.com)",
+                                      WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!hSess) { res.error = "winhttp_open_failed"; return res; }
+        WinHttpSetTimeouts(hSess, 10000, 15000, 15000, 60000);
+
+        HINTERNET hConn = WinHttpConnect(hSess, hostBuf, port, 0);
+        if (!hConn) { WinHttpCloseHandle(hSess); res.error = "winhttp_connect_failed"; return res; }
+
+        DWORD flags = isHttps ? WINHTTP_FLAG_SECURE : 0;
+        HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", pathBuf[0] ? pathBuf : L"/",
+                                            nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+        if (!hReq) {
+            WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
+            res.error = "winhttp_request_failed";
+            return res;
+        }
+
+        // Disable automatic redirects so we handle GitHub -> S3/CDN redirects cleanly even across HTTP/HTTPS in tests
+        DWORD redirPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        WinHttpSetOption(hReq, WINHTTP_OPTION_REDIRECT_POLICY, &redirPolicy, sizeof(redirPolicy));
+        WinHttpAddRequestHeaders(hReq, L"Accept: application/vnd.github+json\r\n", static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD);
+
+        bool sent = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) != FALSE;
+        bool recvd = sent && (WinHttpReceiveResponse(hReq, nullptr) != FALSE);
+        if (!recvd) {
+            DWORD gle = GetLastError();
+            WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
+            res.error = "winhttp_network_err_" + std::to_string(gle);
+            return res;
+        }
+
+        DWORD status = 0;
+        DWORD sz = sizeof(status);
+        WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
+        res.statusCode = static_cast<int>(status);
+
+        if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+            wchar_t loc[2048]{};
+            DWORD locSz = sizeof(loc);
+            if (WinHttpQueryHeaders(hReq, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, loc, &locSz, WINHTTP_NO_HEADER_INDEX)) {
+                curUrl = WideToUtf8(loc);
+                WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
+                continue;
+            }
+        }
+
+        if (status < 200 || status >= 300) {
+            WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
+            res.error = "http_" + std::to_string(status);
+            return res;
+        }
+
+        HANDLE hOut = INVALID_HANDLE_VALUE;
+        if (!outFilePath.empty()) {
+            EnsureDirectoriesW(ParentDirW(outFilePath));
+            hOut = CreateFileW(ToLongPathW(outFilePath).c_str(), GENERIC_WRITE, 0, nullptr,
+                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hOut == INVALID_HANDLE_VALUE) {
+                WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
+                res.error = "cannot_create_output_file";
+                return res;
+            }
+        }
+
+        std::vector<char> buf(65536);
+        bool writeOk = true;
+        while (true) {
+            DWORD avail = 0;
+            if (!WinHttpQueryDataAvailable(hReq, &avail) || avail == 0) break;
+            DWORD toRead = std::min<DWORD>(avail, static_cast<DWORD>(buf.size()));
+            DWORD got = 0;
+            if (!WinHttpReadData(hReq, buf.data(), toRead, &got) || got == 0) break;
+            if (hOut != INVALID_HANDLE_VALUE) {
+                DWORD wr = 0;
+                if (!WriteFile(hOut, buf.data(), got, &wr, nullptr) || wr != got) {
+                    writeOk = false;
+                    break;
+                }
+            } else {
+                res.body.append(buf.data(), got);
+                if (res.body.size() > 8 * 1024 * 1024) break;
+            }
+        }
+        if (hOut != INVALID_HANDLE_VALUE) CloseHandle(hOut);
+        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
+        res.ok = writeOk;
+        if (!writeOk) res.error = "disk_write_failed";
+        return res;
+    }
+    res.error = "too_many_redirects";
+    return res;
+}
+
+bool ExtractArchiveWindows(const std::wstring& archivePath, const std::wstring& dstDir) {
+    EnsureDirectoriesW(dstDir);
+    // Windows 10 1803+ / Windows 11 native bsdtar (C:\Windows\System32\tar.exe) handles .zip cleanly & fast!
+    wchar_t sysDir[MAX_PATH]{};
+    GetSystemDirectoryW(sysDir, MAX_PATH);
+    std::wstring tarExe = std::wstring(sysDir) + L"\\tar.exe";
+    if (!FileExistsW(tarExe)) return false;
+
+    std::wstring cmd = L"\"" + tarExe + L"\" -xf \"" + archivePath + L"\" -C \"" + dstDir + L"\"";
+    std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+    cmdBuf.push_back(L'\0');
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(tarExe.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, dstDir.c_str(), &si, &pi)) {
+        return false;
+    }
+    WaitForSingleObject(pi.hProcess, 60000);
+    DWORD ec = 1;
+    GetExitCodeProcess(pi.hProcess, &ec);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return ec == 0;
+}
+
+bool MatchesAssetFilter(const std::string& assetNameLow, const std::string& filterExpr) {
+    // Reject signatures, checksums, and non-Windows builds
+    if (assetNameLow.ends_with(".sha256") || assetNameLow.ends_with(".sig") || assetNameLow.ends_with(".asc") ||
+        assetNameLow.find("linux") != std::string::npos || assetNameLow.find("macos") != std::string::npos ||
+        assetNameLow.find("darwin") != std::string::npos || assetNameLow.find("osx") != std::string::npos) {
+        return false;
+    }
+    // Prefer .zip (bsdtar natively extracts .zip without external 7z)
+    if (filterExpr.empty()) return assetNameLow.ends_with(".zip") || assetNameLow.ends_with(".exe");
+    std::istringstream iss(filterExpr);
+    std::string tok;
+    while (std::getline(iss, tok, '|')) {
+        std::string t = ToLowA(tok);
+        if (!t.empty() && assetNameLow.find(t) != std::string::npos) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+std::vector<ToolHubItem> LoadToolHubCatalog(const std::wstring& workspaceRoot) {
+    std::vector<ToolHubItem> out;
+    std::wstring p = workspaceRoot + L"\\engines\\tools_catalog.json";
+    std::string raw;
+    if (!ReadUtf8File(p, raw)) return out;
+    JsonValue j;
+    std::string err;
+    if (!ParseJson(raw, j, err) || !j.isObject()) return out;
+    const JsonValue* arr = j.get("tools");
+    if (!arr || !arr->isArray()) return out;
+
+    for (const auto& item : arr->asArray()) {
+        if (!item.isObject()) continue;
+        ToolHubItem t;
+        t.id          = item.get("id")          ? item.get("id")->asString()          : "";
+        t.name        = item.get("name")        ? item.get("name")->asString()        : "";
+        t.category    = item.get("category")    ? item.get("category")->asString()    : "Utility";
+        t.installMode = item.get("installMode") ? item.get("installMode")->asString() : "tool_exe";
+        t.githubRepo  = item.get("githubRepo")  ? item.get("githubRepo")->asString()  : "";
+        t.assetMatch  = item.get("assetMatch")  ? item.get("assetMatch")->asString()  : ".zip";
+        t.defaultArgs = item.get("defaultArgs") ? item.get("defaultArgs")->asString() : "";
+        t.recommended = item.get("recommended") ? item.get("recommended")->asBool()   : false;
+        t.homepageUrl = item.get("homepageUrl") ? item.get("homepageUrl")->asString() : "";
+        t.descEn      = item.get("descEn")      ? item.get("descEn")->asString()      : "";
+        t.descRu      = item.get("descRu")      ? item.get("descRu")->asString()      : "";
+        if (const auto* ar = item.get("archetypes"); ar && ar->isArray()) {
+            for (const auto& v : ar->asArray()) if (v.isString()) t.archetypes.push_back(ToLowA(v.asString()));
+        }
+        if (const auto* eg = item.get("engines"); eg && eg->isArray()) {
+            for (const auto& v : eg->asArray()) if (v.isString()) t.engines.push_back(ToLowA(v.asString()));
+        }
+        if (const auto* ex = item.get("exeCandidates"); ex && ex->isArray()) {
+            for (const auto& v : ex->asArray()) if (v.isString()) t.exeCandidates.push_back(v.asString());
+        }
+        if (!t.id.empty() && !t.name.empty()) out.push_back(std::move(t));
+    }
+    return out;
+}
+
+std::vector<ToolHubItem> ListToolHubForProfile(const std::wstring& workspaceRoot,
+                                               const std::wstring& profileDir,
+                                               const std::string& engineId,
+                                               const std::string& archetype) {
+    std::string engLow  = ToLowA(engineId);
+    std::string archLow = ToLowA(archetype);
+    auto all = LoadToolHubCatalog(workspaceRoot);
+    std::vector<ToolHubItem> out;
+
+    for (auto& t : all) {
+        bool matchArch = t.archetypes.empty();
+        for (const auto& a : t.archetypes) if (a == archLow) { matchArch = true; break; }
+        if (!matchArch) continue;
+        if (!t.engines.empty()) {
+            bool matchEng = false;
+            for (const auto& e : t.engines) if (e == engLow) { matchEng = true; break; }
+            if (!matchEng) continue;
+        }
+
+        // Check installed status via .stratum_tool_meta.json
+        std::wstring targetDir = (t.installMode == "mod_layer" && !profileDir.empty())
+            ? (profileDir + L"\\user_fork\\" + Utf8ToWide(SanitizeFolderName(t.name)))
+            : (workspaceRoot + L"\\tools\\" + Utf8ToWide(t.id));
+        std::wstring metaPath = targetDir + L"\\.stratum_tool_meta.json";
+        std::string mRaw;
+        JsonValue mj;
+        std::string mErr;
+        if (ReadUtf8File(metaPath, mRaw) && ParseJson(mRaw, mj, mErr) && mj.isObject()) {
+            t.installed        = true;
+            t.installedVersion = mj.get("version")       ? mj.get("version")->asString()       : "";
+            t.installedPath    = mj.get("installedPath") ? mj.get("installedPath")->asString() : WideToUtf8(targetDir);
+        }
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
+ToolHubInstallResult InstallToolFromHub(const std::wstring& workspaceRoot,
+                                        const std::wstring& profileDir,
+                                        const std::string& engineId,
+                                        const std::string& archetype,
+                                        const std::string& toolId,
+                                        const std::string& overrideApiBase) {
+    ToolHubInstallResult res;
+    res.toolId = toolId;
+
+    auto catalog = LoadToolHubCatalog(workspaceRoot);
+    const ToolHubItem* found = nullptr;
+    for (const auto& it : catalog) {
+        if (ToLowA(it.id) == ToLowA(toolId)) { found = &it; break; }
+    }
+    if (!found) {
+        res.error = "tool_not_in_catalog";
+        return res;
+    }
+    res.name        = found->name;
+    res.category    = found->category;
+    res.installMode = found->installMode;
+    res.defaultArgs = found->defaultArgs;
+
+    if (found->githubRepo.empty()) {
+        res.error = "manual_download_required";
+        return res;
+    }
+
+    std::string apiBase = overrideApiBase.empty() ? "https://api.github.com" : overrideApiBase;
+    while (!apiBase.empty() && apiBase.back() == '/') apiBase.pop_back();
+    std::string relUrl = apiBase + "/repos/" + found->githubRepo + "/releases/latest";
+
+    auto metaFetch = WinHttpFetch(relUrl, L"");
+    if (!metaFetch.ok) {
+        res.error = "github_release_fetch_failed:" + metaFetch.error;
+        return res;
+    }
+
+    JsonValue rj;
+    std::string perr;
+    if (!ParseJson(metaFetch.body, rj, perr) || !rj.isObject()) {
+        res.error = "invalid_release_json";
+        return res;
+    }
+    std::string tag = rj.get("tag_name") ? rj.get("tag_name")->asString() : "latest";
+    res.version = tag;
+
+    const JsonValue* assets = rj.get("assets");
+    if (!assets || !assets->isArray() || assets->asArray().empty()) {
+        res.error = "no_release_assets";
+        return res;
+    }
+
+    // Prefer .zip matching assetMatch, then fallback to any matching .exe / .zip
+    std::string chosenName, chosenUrl;
+    int bestScore = -1;
+    for (const auto& a : assets->asArray()) {
+        if (!a.isObject()) continue;
+        std::string nm  = a.get("name")                 ? a.get("name")->asString()                 : "";
+        std::string dl  = a.get("browser_download_url") ? a.get("browser_download_url")->asString() : "";
+        if (nm.empty() || dl.empty()) continue;
+        std::string low = ToLowA(nm);
+        if (!MatchesAssetFilter(low, found->assetMatch)) continue;
+        int score = 10;
+        if (low.ends_with(".zip")) score += 50; // natively extractable via Windows bsdtar
+        else if (low.ends_with(".exe")) score += 30;
+        if (low.find("x64") != std::string::npos || low.find("win64") != std::string::npos || low.find("windows") != std::string::npos) score += 20;
+        if (low.find("pdb") != std::string::npos || low.find("debug") != std::string::npos || low.find("src") != std::string::npos) score -= 40;
+        if (score > bestScore) {
+            bestScore  = score;
+            chosenName = nm;
+            chosenUrl  = dl;
+        }
+    }
+
+    if (chosenUrl.empty()) {
+        res.error = "no_compatible_windows_zip_asset";
+        return res;
+    }
+    res.assetName = chosenName;
+
+    std::wstring cacheFile = workspaceRoot + L"\\cache\\toolhub\\" + Utf8ToWide(found->id + "_" + SanitizeFolderName(chosenName));
+    auto dlFetch = WinHttpFetch(chosenUrl, cacheFile);
+    if (!dlFetch.ok) {
+        res.error = "asset_download_failed:" + dlFetch.error;
+        return res;
+    }
+
+    uint64_t fSize = 0;
+    std::string sha;
+    if (!Sha256File(cacheFile, sha, fSize) || sha.empty() || fSize == 0) {
+        res.error = "downloaded_file_empty";
+        return res;
+    }
+    res.sha256 = sha;
+    res.bytes  = fSize;
+
+    std::wstring dstDir = (found->installMode == "mod_layer" && !profileDir.empty())
+        ? (profileDir + L"\\user_fork\\" + Utf8ToWide(SanitizeFolderName(found->name)))
+        : (workspaceRoot + L"\\tools\\" + Utf8ToWide(found->id));
+    EnsureDirectoriesW(dstDir);
+
+    std::string nmLow = ToLowA(chosenName);
+    if (nmLow.ends_with(".exe")) {
+        std::wstring dstExe = dstDir + L"\\" + Utf8ToWide(chosenName);
+        if (!CopyFileW(ToLongPathW(cacheFile).c_str(), ToLongPathW(dstExe).c_str(), FALSE)) {
+            res.error = "copy_exe_failed";
+            return res;
+        }
+        res.resolvedExePath = WideToUtf8(dstExe);
+    } else if (nmLow.ends_with(".zip")) {
+        if (!ExtractArchiveWindows(cacheFile, dstDir)) {
+            res.error = "zip_extract_failed";
+            return res;
+        }
+    } else {
+        res.error = "unsupported_archive_format_" + chosenName;
+        return res;
+    }
+
+    res.installedDir = WideToUtf8(dstDir);
+    if (found->installMode == "tool_exe") {
+        if (res.resolvedExePath.empty()) {
+            std::wstring exeFound = FindFirstMatchingExeRec(dstDir, found->exeCandidates, 0);
+            if (!exeFound.empty()) res.resolvedExePath = WideToUtf8(exeFound);
+        }
+    } else {
+        res.mountedLayerDir = WideToUtf8(dstDir);
+    }
+
+    // Persist install receipt for instant UI status
+    JsonValue::Object meta;
+    meta["id"]            = found->id;
+    meta["name"]          = found->name;
+    meta["version"]       = res.version;
+    meta["assetName"]     = res.assetName;
+    meta["sha256"]        = res.sha256;
+    meta["bytes"]         = res.bytes;
+    meta["engineId"]      = engineId;
+    meta["archetype"]     = archetype;
+    meta["installMode"]   = found->installMode;
+    meta["installedPath"] = !res.resolvedExePath.empty() ? res.resolvedExePath : res.installedDir;
+    WriteUtf8File(dstDir + L"\\.stratum_tool_meta.json", SerializeJson(meta, 2));
+
+    res.ok = true;
+    return res;
+}
+
+} // namespace stratum::engines
