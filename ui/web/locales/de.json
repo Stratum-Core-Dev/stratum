@@ -873,5 +873,9 @@
   "gm.toast.browserFail": "Integrierter Download-Browser konnte nicht geöffnet werden.",
   "gm.toast.applying": "Entpacke und binde Gamer-Mods.ru-Übersetzungen ein...",
   "gm.toast.applied": "✓ {extracted} Archiv(e) entpackt, {mounted} VFS-Layer eingebunden, {strings} Strings übernommen!",
-  "gm.toast.applyFail": "Archive aus translations_dl\\ konnten nicht eingebunden werden."
+  "gm.toast.applyFail": "Archive aus translations_dl\\ konnten nicht eingebunden werden.",
+  "gm.btn.stopScan": "✕ Stopp",
+  "gm.btn.loginSite": "🔑 Anmelden / Seite öffnen",
+  "gm.status.scanningProg": "Scanne Modliste: {done} / {total} Mods geprüft • {found} gefunden...",
+  "gm.status.stopped": "Scan gestoppt: {done} / {total} Mods geprüft • {found} gefunden."
 }

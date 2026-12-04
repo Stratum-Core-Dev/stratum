@@ -10687,6 +10687,23 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             closesocket(s);
             return;
         }
+        std::string engLow = pi.engineId;
+        for (char& c : engLow) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        std::string gmCat = "/load/";
+        if (engLow == "fallout4") gmCat = "/load/fallout_4/";
+        else if (engLow == "skyrimse" || engLow == "skyrimvr") gmCat = "/load/skyrim_se/";
+        else if (engLow == "starfield") gmCat = "/load/starfield/";
+        else if (engLow == "cyberpunk2077") gmCat = "/load/cyberpunk_2077/";
+        else if (engLow == "bg3" || engLow == "baldursgate3") gmCat = "/load/baldurs_gate_3/";
+        else if (engLow == "oblivion" || engLow == "oblivionremastered") gmCat = "/load/oblivion/";
+        else if (engLow == "falloutnv") gmCat = "/load/fallout_new_vegas/";
+        else if (engLow == "fallout3") gmCat = "/load/fallout_3/";
+        else if (engLow == "witcher3") gmCat = "/load/vedmak_3/";
+        else if (engLow == "stalker2") gmCat = "/load/stalker_2/";
+        else if (engLow == "bannerlord") gmCat = "/load/mount_blade/";
+        else if (engLow == "eldenring") gmCat = "/load/elden_ring/";
+        else if (engLow == "kcd2") gmCat = "/load/kingdom_come/";
+
         std::wstring dlDir = pi.profileDir + L"\\translations_dl";
         JsonValue::Array filesArr;
         WIN32_FIND_DATAW fd{};
@@ -10704,10 +10721,12 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             FindClose(hF);
         }
         JsonValue::Object resp;
-        resp["ok"]    = true;
-        resp["count"] = static_cast<uint64_t>(filesArr.size());
-        resp["dir"]   = WideToUtf8(dlDir);
-        resp["files"] = std::move(filesArr);
+        resp["ok"]       = true;
+        resp["count"]    = static_cast<uint64_t>(filesArr.size());
+        resp["dir"]      = WideToUtf8(dlDir);
+        resp["category"] = gmCat;
+        resp["siteUrl"]  = "https://gamer-mods.ru" + gmCat;
+        resp["files"]    = std::move(filesArr);
         SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
         closesocket(s);
         return;
@@ -10719,7 +10738,8 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string pid        = (jb.isObject() && jb.get("profileId"))  ? TrimA(jb.get("profileId")->asString())  : "";
         std::string manualQ    = (jb.isObject() && jb.get("query"))      ? TrimA(jb.get("query")->asString())      : "";
         std::string customHost = (jb.isObject() && jb.get("customHost")) ? TrimA(jb.get("customHost")->asString()) : "";
-        uint64_t maxMods       = (jb.isObject() && jb.get("maxMods"))    ? jb.get("maxMods")->asUint64(25)         : 25;
+        uint64_t offset        = (jb.isObject() && jb.get("offset"))     ? jb.get("offset")->asUint64(0)           : 0;
+        uint64_t maxMods       = (jb.isObject() && jb.get("maxMods"))    ? jb.get("maxMods")->asUint64(15)         : 15;
         if (maxMods < 1) maxMods = 1;
         if (maxMods > 45) maxMods = 45;
 
@@ -10805,9 +10825,16 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         };
         auto cleanModQuery = [&](const std::string& rawName) -> std::string {
             std::string s1 = rawName;
-            // Strip _f12345 / _t12345 suffixes, bracket tags [UI], (AE), version numbers
+            // Strip _f12345 / _t12345 suffixes
             size_t uf = s1.rfind("_f");
             if (uf != std::string::npos && uf + 2 < s1.size() && std::isdigit(static_cast<unsigned char>(s1[uf + 2]))) s1 = s1.substr(0, uf);
+            size_t ut = s1.rfind("_t");
+            if (ut != std::string::npos && ut + 2 < s1.size() && std::isdigit(static_cast<unsigned char>(s1[ut + 2]))) s1 = s1.substr(0, ut);
+            // Strip marketing subtitles after " - " or ": " so uCoz search matches concise mod names!
+            size_t dashSub = s1.find(" - ");
+            if (dashSub != std::string::npos && dashSub >= 4) s1 = s1.substr(0, dashSub);
+            size_t colSub = s1.find(": ");
+            if (colSub != std::string::npos && colSub >= 4) s1 = s1.substr(0, colSub);
             std::string out;
             int depthB = 0, depthP = 0;
             for (char c : s1) {
@@ -10826,8 +10853,9 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 std::string wl = toLowAscii(w);
                 if (wl.size() >= 2 && wl[0] == 'v' && std::isdigit(static_cast<unsigned char>(wl[1]))) break;
                 if (std::isdigit(static_cast<unsigned char>(wl[0])) && wl.find('.') != std::string::npos) break;
+                if (wl == "fo4" || wl == "sse" || wl == "ae" || wl == "se" || wl == "ng" || wl == "aio" || wl == "redux") continue;
                 words.push_back(w);
-                if (words.size() >= 5) break;
+                if (words.size() >= 4) break;
             }
             std::string resQ;
             for (size_t i = 0; i < words.size(); ++i) {
@@ -10945,9 +10973,14 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string catPref = gmCatForEngine(pi.engineId);
         JsonValue::Array matchesArr;
         uint32_t scannedMods = 0;
+        uint64_t totalCandidates = 0;
+        uint64_t nextOffset = 0;
+        bool hasMore = false;
 
         if (!manualQ.empty()) {
             scannedMods = 1;
+            totalCandidates = 1;
+            nextOffset = 1;
             auto hits = postGamerModsSearch(manualQ, catPref);
             if (hits.empty() && catPref != "/load/") {
                 hits = postGamerModsSearch(manualQ, "/load/");
@@ -10961,7 +10994,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 matchesArr.push_back(std::move(m));
             }
         } else {
-            // Auto-scan active profile mods against gamer-mods.ru (with 24h local cache!)
+            // Smart chunked auto-scan across ALL eligible profile mods (with 24h local cache!)
             std::wstring cacheFile = workspaceRoot_ + L"\\cache\\gamermods_search_cache.json";
             JsonValue::Object cacheObj;
             {
@@ -10974,30 +11007,73 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             bool cacheDirty = false;
             uint64_t nowSec = static_cast<uint64_t>(std::time(nullptr));
 
-            std::vector<std::pair<std::string, std::string>> toScan; // (displayModName, cleanedQuery)
-            std::unordered_set<std::string> seenQ;
             auto scanPtr = GetOrScanProfile(pi, false, true);
+            // Collect already-translated base mod names from mods_translations\ so we skip already-localized mods!
+            std::unordered_set<std::string> alreadyTranslated;
+            for (const auto& ml : scanPtr->mods) {
+                if (!ml.enabled) continue;
+                std::string pLow = toLowAscii(WideToUtf8(ml.fullPath));
+                if (pLow.find("mods_translations") != std::string::npos) {
+                    std::string tcq = toLowAscii(cleanModQuery(ml.name));
+                    if (tcq.size() >= 4) alreadyTranslated.insert(tcq);
+                }
+            }
+
+            std::vector<std::pair<std::string, std::string>> prioPlugins;
+            std::vector<std::pair<std::string, std::string>> prioOther;
+            std::unordered_set<std::string> seenQ;
+            auto isNoiseModName = [](const std::string& nLow) -> bool {
+                static const char* kNoise[] = {
+                    "translation", "russian", " rus", "(ru)", "_ru", "-ru",
+                    "f4se", "skse", "address library", "bodyslide", "exopatch",
+                    "compatibility patch", "patch repository", "patches",
+                    "footstep", "sound", "lut", "shader", "particle", "debrisfx",
+                    "radiationfx", "flicker fixer", "material fix", "loading times fix",
+                    "stratumstringforwarder", "stratummerged", "merged patch", "texture", "textures",
+                    "meshes", "cbbe", "skeleton", "anim", "pose", "mcm booster", "script extender"
+                };
+                for (const char* kw : kNoise) {
+                    if (nLow.find(kw) != std::string::npos) return true;
+                }
+                return false;
+            };
+
             for (const auto& ml : scanPtr->mods) {
                 if (!ml.enabled) continue;
                 std::string pLow = toLowAscii(WideToUtf8(ml.fullPath));
                 if (pLow.find("mods_translations") != std::string::npos || pLow.find("mods_patches") != std::string::npos) continue;
                 std::string nLow = toLowAscii(ml.name);
-                if (nLow.find("translation") != std::string::npos || nLow.find("rus") != std::string::npos ||
-                    nLow.find("f4se") != std::string::npos || nLow.find("skse") != std::string::npos ||
-                    nLow.find("address library") != std::string::npos || nLow.find("bodyslide") != std::string::npos) continue;
+                if (isNoiseModName(nLow)) continue;
                 std::string cq = cleanModQuery(ml.name);
                 if (cq.size() < 4) continue;
                 std::string cqLow = toLowAscii(cq);
+                if (alreadyTranslated.count(cqLow)) continue;
                 if (!seenQ.insert(cqLow).second) continue;
-                toScan.push_back({ ml.name, cq });
-                if (toScan.size() >= maxMods) break;
+
+                bool hasPlug = false;
+                for (const auto& st : ml.strata) {
+                    if (st == "plugins") { hasPlug = true; break; }
+                }
+                if (hasPlug) prioPlugins.push_back({ ml.name, cq });
+                else         prioOther.push_back({ ml.name, cq });
             }
 
+            std::vector<std::pair<std::string, std::string>> allCandidates;
+            allCandidates.reserve(prioPlugins.size() + prioOther.size());
+            allCandidates.insert(allCandidates.end(), prioPlugins.begin(), prioPlugins.end());
+            allCandidates.insert(allCandidates.end(), prioOther.begin(), prioOther.end());
+
+            totalCandidates = static_cast<uint64_t>(allCandidates.size());
+            size_t startIdx = static_cast<size_t>(std::min<uint64_t>(offset, totalCandidates));
+            size_t endIdx   = static_cast<size_t>(std::min<uint64_t>(offset + maxMods, totalCandidates));
+            nextOffset      = static_cast<uint64_t>(endIdx);
+            hasMore         = (endIdx < allCandidates.size());
+
             std::unordered_set<std::string> emittedUrls;
-            for (const auto& kv : toScan) {
+            for (size_t ci = startIdx; ci < endIdx; ++ci) {
                 ++scannedMods;
-                const std::string& origName = kv.first;
-                const std::string& cq       = kv.second;
+                const std::string& origName = allCandidates[ci].first;
+                const std::string& cq       = allCandidates[ci].second;
                 std::string cacheKey = pi.engineId + "|" + toLowAscii(cq);
                 std::vector<GmHit> hits;
                 bool fromCache = false;
@@ -11021,6 +11097,18 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 }
                 if (!fromCache) {
                     hits = postGamerModsSearch(cq, catPref);
+                    // Short 2-word fallback if full 3-4 word query returned 0 hits on uCoz
+                    if (hits.empty()) {
+                        std::istringstream iss2(cq);
+                        std::string w1, w2, w3;
+                        if ((iss2 >> w1 >> w2 >> w3)) {
+                            std::string shortQ = w1 + " " + w2;
+                            if (shortQ.size() >= 7) {
+                                if (customHost.empty()) Sleep(90);
+                                hits = postGamerModsSearch(shortQ, catPref);
+                            }
+                        }
+                    }
                     if (customHost.empty()) {
                         JsonValue::Object ce;
                         ce["ts"] = nowSec;
@@ -11035,7 +11123,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                         cacheObj[cacheKey] = std::move(ce);
                         cacheDirty = true;
                     }
-                    if (customHost.empty()) Sleep(60); // polite rate pacing
+                    if (customHost.empty()) Sleep(110); // polite pacing for uCoz search
                 }
 
                 // Pick best matching hit by token overlap
@@ -11062,7 +11150,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                         }
                     }
                 }
-                if (bestScore >= 60 && !bestHit.url.empty() && emittedUrls.insert(bestHit.url).second) {
+                if (bestScore >= 65 && !bestHit.url.empty() && emittedUrls.insert(bestHit.url).second) {
                     JsonValue::Object m;
                     m["modName"] = origName;
                     m["gmTitle"] = bestHit.title;
@@ -11097,7 +11185,12 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["mode"]            = manualQ.empty() ? std::string("auto") : std::string("manual");
         resp["engineId"]        = pi.engineId;
         resp["category"]        = catPref;
+        resp["siteUrl"]         = "https://gamer-mods.ru" + catPref;
         resp["scannedMods"]     = static_cast<uint64_t>(scannedMods);
+        resp["totalCandidates"] = totalCandidates;
+        resp["offset"]          = offset;
+        resp["nextOffset"]      = nextOffset;
+        resp["hasMore"]         = hasMore;
         resp["pendingArchives"] = pendingArcs;
         resp["matches"]         = std::move(matchesArr);
         SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));

@@ -6747,11 +6747,14 @@
     };
   }
 
-  // ---- GAMER-MODS.RU RUSSIAN TRANSLATION SEARCH & BUILT-IN BROWSER INSTALLER (v1.6.1) ----
+  // ---- GAMER-MODS.RU RUSSIAN TRANSLATION SEARCH & BUILT-IN BROWSER INSTALLER (v1.6.2) ----
   let gmMatches = [];
   const gmSelectedUrls = new Set();
   let gmPendingCount = 0;
+  let gmSiteUrl = 'https://gamer-mods.ru/load/';
   let gmBrowserPollTimer = null;
+  let gmAutoRunning = false;
+  let gmAutoCancel  = false;
 
   function updateGmOpenBrowserBtn() {
     const btn = document.getElementById('btnGmOpenBrowser');
@@ -6768,6 +6771,9 @@
     try {
       const r = await api(`/api/translations/gamermods/pending?profileId=${encodeURIComponent(state.activeProfileId)}`);
       gmPendingCount = (r && r.ok) ? Number(r.count || 0) : 0;
+      if (r && r.ok && r.siteUrl) gmSiteUrl = r.siteUrl;
+      const catBadge = document.getElementById('gmCatBadge');
+      if (catBadge && r && r.category) catBadge.textContent = r.category;
     } catch (_) {
       gmPendingCount = 0;
     }
@@ -6873,54 +6879,121 @@
   }
 
   async function runGamerModsSearch(manualQuery) {
-    if (!state.activeProfileId) return;
+    if (!state.activeProfileId || gmAutoRunning) return;
+    const reqPid    = state.activeProfileId;
     const btnSearch = document.getElementById('btnGmSearchManual');
     const btnAuto   = document.getElementById('btnGmAutoScan');
+    const btnStop   = document.getElementById('btnGmStopScan');
     const stLine    = document.getElementById('gmStatusLine');
     const catBadge  = document.getElementById('gmCatBadge');
+    gmAutoRunning = true;
+    gmAutoCancel  = false;
     if (btnSearch) btnSearch.disabled = true;
     if (btnAuto)   btnAuto.disabled   = true;
-    if (stLine) stLine.textContent = manualQuery
-      ? t('gm.status.searchingOne', { query: manualQuery })
-      : t('gm.status.scanningAuto');
+    if (btnStop && !manualQuery) { btnStop.classList.remove('hidden'); btnStop.disabled = false; }
+
     try {
-      const r = await api('/api/translations/gamermods/search', {
-        method: 'POST',
-        body: JSON.stringify({
-          profileId: state.activeProfileId,
-          query: manualQuery || '',
-          maxMods: 30
-        })
-      });
-      if (r && r.ok) {
-        if (catBadge) catBadge.textContent = r.category || '/load/';
-        gmMatches = Array.isArray(r.matches) ? r.matches : [];
+      if (manualQuery) {
+        if (stLine) stLine.textContent = t('gm.status.searchingOne', { query: manualQuery });
+        const r = await api('/api/translations/gamermods/search', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: reqPid, query: manualQuery, maxMods: 15 })
+        });
+        if (r && r.ok) {
+          if (catBadge && r.category) catBadge.textContent = r.category;
+          if (r.siteUrl) gmSiteUrl = r.siteUrl;
+          gmMatches = Array.isArray(r.matches) ? r.matches : [];
+          gmSelectedUrls.clear();
+          renderGmMatches();
+          if (stLine) {
+            stLine.textContent = gmMatches.length
+              ? t('gm.status.found', { count: gmMatches.length, scanned: 1 })
+              : t('gm.status.none');
+          }
+          await refreshGamerModsPending();
+        } else {
+          if (stLine) stLine.textContent = t('gm.status.error');
+        }
+      } else {
+        // Chunked full-modlist scan with live incremental updates + Stop support!
+        gmMatches = [];
         gmSelectedUrls.clear();
-        if (!manualQuery) {
-          let pre = 0;
-          for (const m of gmMatches) {
-            if ((m.score || 0) >= 85 && pre < 10) {
-              gmSelectedUrls.add(m.gmUrl);
-              pre++;
+        renderGmMatches();
+        const seenUrls = new Set();
+        let offset = 0;
+        let totalCand = 0;
+        let totalScanned = 0;
+        const CHUNK = 15;
+        if (stLine) stLine.textContent = t('gm.status.scanningAuto');
+
+        while (!gmAutoCancel && state.activeProfileId === reqPid) {
+          const r = await api('/api/translations/gamermods/search', {
+            method: 'POST',
+            body: JSON.stringify({ profileId: reqPid, query: '', offset, maxMods: CHUNK })
+          });
+          if (!r || !r.ok) {
+            if (stLine) stLine.textContent = t('gm.status.error');
+            break;
+          }
+          if (catBadge && r.category) catBadge.textContent = r.category;
+          if (r.siteUrl) gmSiteUrl = r.siteUrl;
+          totalCand    = Number(r.totalCandidates || 0);
+          totalScanned = Number(r.nextOffset || (offset + Number(r.scannedMods || 0)));
+          const chunkHits = Array.isArray(r.matches) ? r.matches : [];
+          for (const m of chunkHits) {
+            if (m && m.gmUrl && !seenUrls.has(m.gmUrl)) {
+              seenUrls.add(m.gmUrl);
+              gmMatches.push(m);
+              if ((m.score || 0) >= 85 && gmSelectedUrls.size < 12) {
+                gmSelectedUrls.add(m.gmUrl);
+              }
             }
           }
+          renderGmMatches();
+          if (stLine) {
+            stLine.textContent = r.hasMore && !gmAutoCancel
+              ? t('gm.status.scanningProg', { done: totalScanned, total: totalCand, found: gmMatches.length })
+              : (gmMatches.length
+                  ? t('gm.status.found', { count: gmMatches.length, scanned: totalScanned })
+                  : t('gm.status.none'));
+          }
+          if (!r.hasMore || totalScanned <= offset) break;
+          offset = totalScanned;
         }
-        renderGmMatches();
-        if (stLine) {
-          stLine.textContent = gmMatches.length
-            ? t('gm.status.found', { count: gmMatches.length, scanned: r.scannedMods || gmMatches.length })
-            : t('gm.status.none');
+        if (gmAutoCancel && stLine) {
+          stLine.textContent = t('gm.status.stopped', { done: totalScanned, total: totalCand, found: gmMatches.length });
         }
         await refreshGamerModsPending();
-      } else {
-        if (stLine) stLine.textContent = t('gm.status.error');
       }
     } catch (_) {
       if (stLine) stLine.textContent = t('gm.status.error');
     } finally {
+      gmAutoRunning = false;
+      gmAutoCancel  = false;
       if (btnSearch) btnSearch.disabled = false;
       if (btnAuto)   btnAuto.disabled   = false;
+      if (btnStop)   btnStop.classList.add('hidden');
     }
+  }
+
+  const btnGmStopScan = document.getElementById('btnGmStopScan');
+  if (btnGmStopScan) {
+    btnGmStopScan.onclick = () => {
+      gmAutoCancel = true;
+      btnGmStopScan.disabled = true;
+    };
+  }
+
+  const btnGmLoginSite = document.getElementById('btnGmLoginSite');
+  if (btnGmLoginSite) {
+    btnGmLoginSite.onclick = async () => {
+      await refreshGamerModsPending();
+      openGmItemsInBrowser([{
+        modName: 'Gamer-Mods.ru',
+        gmTitle: 'Gamer-Mods.ru — Авторизация и каталог',
+        gmUrl: gmSiteUrl || 'https://gamer-mods.ru/load/'
+      }]);
+    };
   }
 
   const btnTransGamerMods = document.getElementById('btnTransGamerMods');

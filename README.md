@@ -9,7 +9,7 @@
   <a href="#russian--описание-на-русском"><strong>Русская версия</strong></a>
 </p>
 
-> **Active Beta (`v1.6.1-beta`):** STRATUM is in **active beta development** — I am continuously testing it across real games, improving performance, and expanding modular engine support via JSON archetypes (`59+` games across `12` engine families). Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
+> **Active Beta (`v1.6.2-beta`):** STRATUM is in **active beta development** — I am continuously testing it across real games, improving performance, and expanding modular engine support via JSON archetypes (`59+` games across `12` engine families). Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
 
 ---
 

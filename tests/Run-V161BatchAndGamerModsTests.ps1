@@ -61,8 +61,9 @@ $reqHtml = @(
     'id="btnExtDownloadAllDirect"', 'id="btnExtStopDirect"',
     'id="btnTransGamerMods"', 'id="gmPanelCard"', 'id="gmCatBadge"',
     'id="gmSearchInput"', 'id="btnGmSearchManual"', 'id="btnGmAutoScan"',
+    'id="btnGmStopScan"', 'id="btnGmLoginSite"',
     'id="btnGmOpenDir"', 'id="btnGmOpenBrowser"', 'id="btnGmApplyPending"',
-    'id="gmMatchesList"', 'styles.css?v=161', 'app.js?v=161'
+    'id="gmMatchesList"', 'styles.css?v=162', 'app.js?v=162'
 )
 $missHtml = $reqHtml | Where-Object { $html.IndexOf($_) -lt 0 }
 Assert-T161 ($missHtml.Count -eq 0) "T2a: All v1.6.1 Batch Direct & Gamer-Mods DOM elements present in index.html (missing=$($missHtml -join ','))"
@@ -219,10 +220,10 @@ srv.listen(port, '127.0.0.1');
     $pidKey = "custom-$slug"
 
     $cfg = Invoke-RestMethod -Uri "$base/api/settings" -Headers $hdrs
-    Assert-T161 ($cfg.system.stratumVersion -eq '1.6.1-beta') "T3c: Live /api/settings reports stratumVersion=$($cfg.system.stratumVersion)"
+    Assert-T161 ($cfg.system.stratumVersion -match '^1\.[6-9]\.\d+-beta$') "T3c: Live /api/settings reports stratumVersion=$($cfg.system.stratumVersion)"
 
     $idxBody = (Invoke-WebRequest -Uri "$base/?token=$tok" -UseBasicParsing).Content
-    Assert-T161 (($idxBody -match 'styles\.css\?v=161') -and ($idxBody -match 'btnExtDownloadAllDirect') -and ($idxBody -match 'gmPanelCard')) "T3d: Live HTTP / serves v1.6.1 HTML with Batch Direct & Gamer-Mods UI"
+    Assert-T161 (($idxBody -match 'styles\.css\?v=16\d') -and ($idxBody -match 'btnExtDownloadAllDirect') -and ($idxBody -match 'gmPanelCard') -and ($idxBody -match 'btnGmLoginSite')) "T3d: Live HTTP / serves v1.6.x HTML with Batch Direct & Gamer-Mods UI + direct Login button"
 
     # T4: Direct External Batch Download E2E
     $extBefore = Invoke-RestMethod -Uri "$base/api/profile/external-mods?profileId=$pidKey" -Headers $hdrs
@@ -271,7 +272,7 @@ srv.listen(port, '127.0.0.1');
 
     # T6: Gamer-Mods.ru Pending Check + 1-Click Extract, Unwrap & Safe VFS Mount E2E
     $pendBefore = Invoke-RestMethod -Uri "$base/api/translations/gamermods/pending?profileId=$pidKey" -Headers $hdrs
-    Assert-T161 ($pendBefore.ok -and $pendBefore.count -eq 2) "T6a: /api/translations/gamermods/pending detected 2 downloaded archives in translations_dl\"
+    Assert-T161 ($pendBefore.ok -and $pendBefore.count -eq 2 -and $pendBefore.siteUrl -eq 'https://gamer-mods.ru/load/fallout_4/') "T6a: /api/translations/gamermods/pending detected 2 archives & siteUrl=$($pendBefore.siteUrl)"
 
     $applyBody = @{ profileId = $pidKey; language = 'ru' } | ConvertTo-Json -Compress
     $applyRes = Invoke-RestMethod -Uri "$base/api/translations/gamermods/apply" -Method Post -Headers $hdrs -ContentType 'application/json' -Body $applyBody

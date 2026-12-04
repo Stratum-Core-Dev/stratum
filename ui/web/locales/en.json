@@ -873,5 +873,9 @@
   "gm.toast.browserFail": "Failed to open built-in download browser.",
   "gm.toast.applying": "Extracting and mounting Gamer-Mods.ru translations...",
   "gm.toast.applied": "✓ Extracted {extracted} archive(s), mounted {mounted} VFS layer(s), forwarded {strings} strings!",
-  "gm.toast.applyFail": "Failed to mount archives from translations_dl\\."
+  "gm.toast.applyFail": "Failed to mount archives from translations_dl\\.",
+  "gm.btn.stopScan": "✕ Stop",
+  "gm.btn.loginSite": "🔑 Sign In / Open Site",
+  "gm.status.scanningProg": "Scanning modlist: checked {done} / {total} mods • found {found}...",
+  "gm.status.stopped": "Scan stopped: checked {done} / {total} mods • found {found}."
 }

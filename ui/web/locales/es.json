@@ -873,5 +873,9 @@
   "gm.toast.browserFail": "No se pudo abrir el navegador de descargas.",
   "gm.toast.applying": "Extrayendo y montando traducciones de Gamer-Mods.ru...",
   "gm.toast.applied": "✓ Extraídos {extracted} archivo(s), montadas {mounted} capas VFS, {strings} cadenas aplicadas.",
-  "gm.toast.applyFail": "Error al montar archivos desde translations_dl\\."
+  "gm.toast.applyFail": "Error al montar archivos desde translations_dl\\.",
+  "gm.btn.stopScan": "✕ Detener",
+  "gm.btn.loginSite": "🔑 Iniciar sesión / Sitio",
+  "gm.status.scanningProg": "Escaneando colección: {done} / {total} mods • encontrados {found}...",
+  "gm.status.stopped": "Escaneo detenido: {done} / {total} mods • encontrados {found}."
 }

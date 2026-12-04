@@ -873,5 +873,9 @@
   "gm.toast.browserFail": "Impossible d’ouvrir le navigateur intégré.",
   "gm.toast.applying": "Extraction et montage des traductions Gamer-Mods.ru...",
   "gm.toast.applied": "✓ {extracted} archive(s) extraites, {mounted} couches VFS montées, {strings} chaînes propagées !",
-  "gm.toast.applyFail": "Échec du montage des archives depuis translations_dl\\."
+  "gm.toast.applyFail": "Échec du montage des archives depuis translations_dl\\.",
+  "gm.btn.stopScan": "✕ Arrêter",
+  "gm.btn.loginSite": "🔑 Connexion / Ouvrir site",
+  "gm.status.scanningProg": "Analyse du profil : {done} / {total} mods • {found} trouvés...",
+  "gm.status.stopped": "Analyse arrêtée : {done} / {total} mods • {found} trouvés."
 }

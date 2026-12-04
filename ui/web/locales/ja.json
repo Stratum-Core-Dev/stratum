@@ -873,5 +873,9 @@
   "gm.toast.browserFail": "内蔵ブラウザを開けませんでした。",
   "gm.toast.applying": "Gamer-Mods.ruの翻訳アーカイブを展開・適用中...",
   "gm.toast.applied": "✓ {extracted}件展開、{mounted}VFSレイヤー適用、{strings}文字列を転送しました！",
-  "gm.toast.applyFail": "translations_dl\\のアーカイブ適用に失敗しました。"
+  "gm.toast.applyFail": "translations_dl\\のアーカイブ適用に失敗しました。",
+  "gm.btn.stopScan": "✕ 停止",
+  "gm.btn.loginSite": "🔑 ログイン / サイトを開く",
+  "gm.status.scanningProg": "スキャン中: {done} / {total} MOD確認 • {found}件一致...",
+  "gm.status.stopped": "スキャン停止: {done} / {total} MOD確認 • {found}件一致。"
 }

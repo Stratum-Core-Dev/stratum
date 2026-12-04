@@ -873,5 +873,9 @@
   "gm.toast.browserFail": "Nie udało się otworzyć wbudowanej przeglądarki.",
   "gm.toast.applying": "Wypakowuję i montuję tłumaczenia z Gamer-Mods.ru...",
   "gm.toast.applied": "✓ Wypakowano {extracted} archiw., zamontowano {mounted} warstw VFS, przekazano {strings} wpisów!",
-  "gm.toast.applyFail": "Nie udało się zamontować archiwów z translations_dl\\."
+  "gm.toast.applyFail": "Nie udało się zamontować archiwów z translations_dl\\.",
+  "gm.btn.stopScan": "✕ Stop",
+  "gm.btn.loginSite": "🔑 Zaloguj / Otwórz stronę",
+  "gm.status.scanningProg": "Skanowanie: sprawdzono {done} / {total} modów • znaleziono {found}...",
+  "gm.status.stopped": "Przerwano: sprawdzono {done} / {total} modów • znaleziono {found}."
 }

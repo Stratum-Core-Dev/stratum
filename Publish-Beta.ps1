@@ -136,7 +136,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — 1-Click Batch Direct External Downloader & Gamer-Mods.ru Russian Translation Search: sequentially downloads all missing direct external collection archives (e.g. 44 GitHub Releases mods in Fallout's Ultimate Adventure AE) in one click with live per-file MB/s progress, Stop button & automatic VFS unpack/apply; plus built-in Gamer-Mods.ru search (manual & modlist auto-scan by game category with 24h local cache), persistent-cookie built-in download browser routing archives into translations_dl\\, and 1-click safe VFS mounting into mods_translations\\ru\\ with automatic string forwarding."
+    changelogEn    = "STRATUM v$version ($Channel) — Direct Gamer-Mods.ru Sign-In Button & Full-Modlist Smart Auto-Scan: adds 1-click 'Sign In / Open Site' button opening the active game's gamer-mods.ru section inside STRATUM's persistent-cookie download browser before searching, plus upgraded chunked full-modlist auto-scan (prioritizes plugin-bearing mods, skips already-translated & technical/FX/patch noise, trims marketing subtitles for uCoz search, streams matches live with Stop button)."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

@@ -873,5 +873,9 @@
   "gm.toast.browserFail": "Не удалось открыть встроенный браузер загрузок.",
   "gm.toast.applying": "Распаковываю и подключаю русификаторы с Gamer-Mods.ru...",
   "gm.toast.applied": "✓ Подключено архивов: {extracted}, VFS-слоёв: {mounted}, проброшено строк: {strings}!",
-  "gm.toast.applyFail": "Не удалось подключить архивы из translations_dl\\."
+  "gm.toast.applyFail": "Не удалось подключить архивы из translations_dl\\.",
+  "gm.btn.stopScan": "✕ Стоп",
+  "gm.btn.loginSite": "🔑 Войти / Открыть сайт",
+  "gm.status.scanningProg": "Сканирую сборку: проверено {done} из {total} модов • найдено {found}...",
+  "gm.status.stopped": "Поиск остановлен: проверено {done} из {total} модов • найдено {found}."
 }
