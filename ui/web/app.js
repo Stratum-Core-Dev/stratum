@@ -183,6 +183,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (pendingDelProfile) closeDeleteProfileModal();
+      else if (state.toolsModalOpen) closeToolsModal();
       else if (state.gamePickerOpen) closeGamePicker();
       else if (state.forkModalOpen) closeForkModal();
       else if (state.settingsOpen) closeSettings();
@@ -192,6 +193,7 @@
   // ---- 3D EMERGING USER FORK MODAL ("ANTI-RULE-11") ----
   function openForkModal() {
     if (state.settingsOpen) closeSettings();
+    if (state.toolsModalOpen) closeToolsModal();
     state.forkModalOpen = true;
     document.getElementById('monolithShell').classList.add('settings-open');
     const st = document.getElementById('forkStage');
@@ -200,7 +202,7 @@
   }
   function closeForkModal() {
     state.forkModalOpen = false;
-    if (!state.settingsOpen) document.getElementById('monolithShell').classList.remove('settings-open');
+    if (!state.settingsOpen && !state.toolsModalOpen) document.getElementById('monolithShell').classList.remove('settings-open');
     const st = document.getElementById('forkStage');
     st.classList.remove('open');
     st.setAttribute('aria-hidden', 'true');
@@ -211,6 +213,199 @@
   document.getElementById('forkCloseBtn').onclick     = closeForkModal;
   document.getElementById('forkCancelBtn').onclick    = closeForkModal;
   document.getElementById('forkBackdrop').onclick     = closeForkModal;
+
+  // ---- V1.3.0: 3D EMERGING EXTERNAL VFS TOOLS MODAL + LOAD ORDER AUTO-SORT ----
+  async function loadVfsTools() {
+    const listEl = document.getElementById('vfsToolsList');
+    if (!listEl) return;
+    listEl.innerHTML = `<div class="loading-state">${escHtml(t('tools.modal.scanning'))}</div>`;
+    try {
+      const r = await api(`/api/tools?profileId=${encodeURIComponent(state.activeProfileId || '')}`);
+      const tools = (r && r.ok && Array.isArray(r.tools)) ? r.tools : [];
+      if (!tools.length) {
+        listEl.innerHTML = `<div class="vfs-tools-empty">${escHtml(t('tools.modal.empty'))}</div>`;
+        return;
+      }
+      listEl.innerHTML = tools.map(tool => {
+        const autoTag = tool.autoDetected ? `<span class="vfs-tool-cat auto">${escHtml(t('tools.badge.auto'))}</span>` : '';
+        const catTag  = tool.category ? `<span class="vfs-tool-cat">${escHtml(tool.category)}</span>` : '';
+        const delBtn  = !tool.autoDetected
+          ? `<button class="action-btn ghost small vfs-tool-del" data-tool-id="${escHtml(tool.id)}" title="${escHtml(t('tools.btn.remove'))}">✕</button>`
+          : '';
+        return `
+          <div class="vfs-tool-row">
+            <div class="vfs-tool-info">
+              <div class="vfs-tool-head">
+                <span class="vfs-tool-name">${escHtml(tool.name)}</span>
+                ${catTag}${autoTag}
+              </div>
+              <div class="vfs-tool-path" title="${escHtml(tool.exePath)}">${escHtml(tool.exePath)}${tool.args ? '  ' + escHtml(tool.args) : ''}</div>
+            </div>
+            <div class="vfs-tool-actions">
+              <button class="action-btn emerald small vfs-tool-run" data-tool-id="${escHtml(tool.id)}" data-tool-name="${escHtml(tool.name)}">${escHtml(t('tools.btn.run'))}</button>
+              ${delBtn}
+            </div>
+          </div>`;
+      }).join('');
+
+      listEl.querySelectorAll('.vfs-tool-run').forEach(btn => {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          const toolId = btn.dataset.toolId;
+          const toolName = btn.dataset.toolName || 'Tool';
+          try {
+            const res = await api('/api/tools/launch', {
+              method: 'POST',
+              body: JSON.stringify({ profileId: state.activeProfileId, toolId })
+            });
+            if (res && res.ok) {
+              showToast(t('tools.toast.launched', { name: res.toolName || toolName }));
+              closeToolsModal();
+            } else if (res && res.error === 'already_running') {
+              showToast(t('tools.toast.busy'));
+            } else {
+              showToast(t('tools.toast.launchFail', { err: (res && res.error) || 'error' }));
+            }
+          } catch (_) {
+            showToast(t('tools.toast.launchFail', { err: 'network' }));
+          } finally {
+            btn.disabled = false;
+          }
+        };
+      });
+
+      listEl.querySelectorAll('.vfs-tool-del').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.dataset.toolId;
+          const res = await api('/api/tools/remove', {
+            method: 'POST',
+            body: JSON.stringify({ profileId: state.activeProfileId, id })
+          });
+          if (res && res.ok) {
+            showToast(t('tools.toast.removed'));
+            loadVfsTools();
+          }
+        };
+      });
+    } catch (_) {
+      listEl.innerHTML = `<div class="vfs-tools-empty">${escHtml(t('tools.modal.empty'))}</div>`;
+    }
+  }
+
+  function openToolsModal() {
+    if (state.settingsOpen) closeSettings();
+    if (state.forkModalOpen) closeForkModal();
+    state.toolsModalOpen = true;
+    document.getElementById('monolithShell').classList.add('settings-open');
+    const st = document.getElementById('toolsStage');
+    if (st) {
+      st.classList.add('open');
+      st.setAttribute('aria-hidden', 'false');
+    }
+    loadVfsTools();
+  }
+  function closeToolsModal() {
+    state.toolsModalOpen = false;
+    if (!state.settingsOpen && !state.forkModalOpen) {
+      document.getElementById('monolithShell').classList.remove('settings-open');
+    }
+    const st = document.getElementById('toolsStage');
+    if (st) {
+      st.classList.remove('open');
+      st.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  const btnArchTools = document.getElementById('archToolsBtn');
+  if (btnArchTools) btnArchTools.onclick = openToolsModal;
+  const btnToolsClose = document.getElementById('toolsCloseBtn');
+  if (btnToolsClose) btnToolsClose.onclick = closeToolsModal;
+  const btnToolsDone = document.getElementById('toolsDoneBtn');
+  if (btnToolsDone) btnToolsDone.onclick = closeToolsModal;
+  const toolsBg = document.getElementById('toolsBackdrop');
+  if (toolsBg) toolsBg.onclick = closeToolsModal;
+  const btnToolsRefresh = document.getElementById('toolsRefreshBtn');
+  if (btnToolsRefresh) btnToolsRefresh.onclick = loadVfsTools;
+
+  const btnToolBrowse = document.getElementById('toolBrowseBtn');
+  if (btnToolBrowse) {
+    btnToolBrowse.onclick = async () => {
+      const r = await api('/api/tools/browse', { method: 'POST', body: '{}' });
+      if (r && r.ok && r.path) {
+        const pEl = document.getElementById('toolPathInput');
+        const nEl = document.getElementById('toolNameInput');
+        if (pEl) pEl.value = r.path;
+        if (nEl && !nEl.value.trim() && r.name) nEl.value = r.name;
+      }
+    };
+  }
+  const btnToolAdd = document.getElementById('toolAddBtn');
+  if (btnToolAdd) {
+    btnToolAdd.onclick = async () => {
+      const pEl = document.getElementById('toolPathInput');
+      const nEl = document.getElementById('toolNameInput');
+      const aEl = document.getElementById('toolArgsInput');
+      const exePath = pEl ? pEl.value.trim() : '';
+      if (!exePath) { showToast(t('tools.toast.invalidExe')); return; }
+      const r = await api('/api/tools/add', {
+        method: 'POST',
+        body: JSON.stringify({
+          profileId: state.activeProfileId,
+          exePath,
+          name: nEl ? nEl.value.trim() : '',
+          args: aEl ? aEl.value.trim() : ''
+        })
+      });
+      if (r && r.ok) {
+        if (pEl) pEl.value = '';
+        if (nEl) nEl.value = '';
+        if (aEl) aEl.value = '';
+        showToast(t('tools.toast.added', { name: r.name || 'Tool' }));
+        loadVfsTools();
+      } else {
+        showToast(t('tools.toast.invalidExe'));
+      }
+    };
+  }
+
+  const btnArchAutoSort = document.getElementById('archAutoSortBtn');
+  if (btnArchAutoSort) {
+    btnArchAutoSort.onclick = async () => {
+      if (!state.activeProfileId) return;
+      btnArchAutoSort.disabled = true;
+      try {
+        const r = await api('/api/load-order/auto-sort', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId })
+        });
+        if (r && r.ok) {
+          const miss = Array.isArray(r.missingMasters) ? r.missingMasters.length : 0;
+          if (miss > 0) {
+            showToast(t('autosort.toast.doneMissing', {
+              total: r.totalPlugins || 0,
+              moved: r.movedCount || 0,
+              fixed: r.inversionsFixed || 0,
+              missing: miss
+            }));
+          } else {
+            showToast(t('autosort.toast.done', {
+              total: r.totalPlugins || 0,
+              moved: r.movedCount || 0,
+              fixed: r.inversionsFixed || 0
+            }));
+          }
+        } else if (r && r.error === 'autosort_unsupported_format') {
+          showToast(t('autosort.toast.unsupported', { fmt: r.format || '' }));
+        } else {
+          showToast(t('autosort.toast.fail'));
+        }
+      } catch (_) {
+        showToast(t('autosort.toast.fail'));
+      } finally {
+        btnArchAutoSort.disabled = false;
+      }
+    };
+  }
 
   // ---- 3D EMERGING GAME DISPLAY & GRAPHICS MODAL ----
   let dispState = { mode: 'borderless', preset: 'high', nativeWidth: 1920, nativeHeight: 1080 };
@@ -756,7 +951,8 @@
       switchView('architect');
     };
   }
-  document.getElementById('playerGoArchBtn').onclick = () => switchView('architect');
+  const goArchBtn = document.getElementById('playerGoArchBtn');
+  if (goArchBtn) goArchBtn.onclick = () => switchView('architect');
   const goNexBtn = document.getElementById('playerGoNexusBtn');
   if (goNexBtn) goNexBtn.onclick = () => switchView('nexus');
   const goTransBtn = document.getElementById('playerGoTransBtn');
@@ -2526,20 +2722,23 @@
   }
 
   // ---- LAYERS & REAL CONFLICT MATRIX ----
-  async function loadLayers(forceRefresh = false) {
+  async function loadLayers(forceRefresh = false, opts = {}) {
     const listEl = document.getElementById('modList');
     if (forceRefresh || !state.layerData) {
       listEl.innerHTML = `<div class="loading-state">${t('arch.scanning')}</div>`;
+      modVScroll.mounted = false;
     }
     const url = `/api/layers?profileId=${encodeURIComponent(state.activeProfileId)}${forceRefresh ? '&refresh=1' : ''}`;
     const d = await api(url);
     state.layerData = d;
     updateDynamicSummaryLabels();
     renderModTable();
-    loadPreflight();
-    loadEngineDoctor();
-    loadProfileStorage();
-    loadProfileExternalMods();
+    if (!opts.skipSidePanels) {
+      loadPreflight();
+      loadEngineDoctor();
+      loadProfileStorage();
+      loadProfileExternalMods();
+    }
   }
 
   function dotClassForMod(m) {
@@ -2552,7 +2751,328 @@
     return 'dot-base';
   }
 
+  // High-FPS Virtual Scroller + Single Event Delegation for 4,000+ Mod Lists
+  const modVScroll = {
+    items: [],
+    offsets: [],
+    totalH: 0,
+    byIndex: new Map(),
+    mounted: false,
+    rafId: 0,
+    lastStart: -1,
+    lastEnd: -1,
+    delegatedBound: false
+  };
+
+  function getModRowMetrics() {
+    const compact = document.body.classList.contains('density-compact');
+    return { rowH: compact ? 30 : 39, divH: 30 };
+  }
+
+  function bindModListDelegation() {
+    if (modVScroll.delegatedBound) return;
+    const listEl = document.getElementById('modList');
+    if (!listEl) return;
+    modVScroll.delegatedBound = true;
+
+    listEl.addEventListener('scroll', () => {
+      if (!modVScroll.mounted || modVScroll.rafId) return;
+      modVScroll.rafId = requestAnimationFrame(() => {
+        modVScroll.rafId = 0;
+        paintModVirtualWindow(false);
+      });
+    }, { passive: true });
+
+    window.addEventListener('resize', () => {
+      if (modVScroll.mounted) paintModVirtualWindow(true);
+    }, { passive: true });
+
+    listEl.addEventListener('click', async (e) => {
+      const row = e.target.closest('.mod-row');
+      if (!row) return;
+      const modIdx = Number(row.dataset.modIndex);
+      const m = modVScroll.byIndex.get(modIdx);
+      if (!m) return;
+
+      if (e.target.closest('.chk-box')) {
+        e.stopPropagation();
+        await api('/api/mod/toggle', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId, index: m.index })
+        });
+        showToast(t(m.enabled ? 'toast.disabled' : 'toast.enabled', { name: m.name }));
+        await loadLayers(false, { skipSidePanels: true });
+        return;
+      }
+
+      if (e.target.closest('.row-act-btn.pin')) {
+        e.stopPropagation();
+        const r = await api('/api/fork/toggle-zone', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId, index: m.index })
+        });
+        if (r.ok) {
+          showToast(t(r.isFork ? 'fork.toast.pinned' : 'fork.toast.unpinned', { name: r.name }));
+          await loadLayers(false, { skipSidePanels: true });
+        }
+        return;
+      }
+
+      if (e.target.closest('.row-act-btn.unlink')) {
+        e.stopPropagation();
+        const r = await api('/api/fork/remove', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId, index: m.index })
+        });
+        if (r.ok) {
+          showToast(t('fork.toast.removed', { name: r.removedName }));
+          await loadLayers(false, { skipSidePanels: true });
+        }
+        return;
+      }
+
+      const mb = e.target.closest('.move-btn');
+      if (mb) {
+        e.stopPropagation();
+        const dir = Number(mb.dataset.dir);
+        const toIdx = m.index + dir;
+        if (!state.layerData || toIdx < 0 || toIdx >= state.layerData.mods.length) return;
+        await api('/api/mod/move', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId, from: m.index, to: toIdx })
+        });
+        await loadLayers(false, { skipSidePanels: true });
+        return;
+      }
+
+      openConflictDrawer(m.index);
+    });
+
+    // Double-click priority number to jump directly to priority #N
+    listEl.addEventListener('dblclick', async (e) => {
+      const pEl = e.target.closest('.prio-num');
+      if (!pEl || !state.layerData) return;
+      e.stopPropagation();
+      const row = pEl.closest('.mod-row');
+      if (!row) return;
+      const fromIdx = Number(row.dataset.modIndex);
+      const m = modVScroll.byIndex.get(fromIdx);
+      if (!m) return;
+      const total = state.layerData.mods.length;
+      const raw = window.prompt(t('arch.dnd.jumpPrompt', { name: m.name, max: total }), String(m.priority));
+      if (raw === null) return;
+      const targetPrio = Math.max(1, Math.min(total, parseInt(raw, 10) || m.priority));
+      const toIdx = targetPrio - 1;
+      if (toIdx === fromIdx) return;
+      const r = await api('/api/mod/move', {
+        method: 'POST',
+        body: JSON.stringify({ profileId: state.activeProfileId, from: fromIdx, to: toIdx })
+      });
+      if (r && r.reason === 'zone_boundary') {
+        showToast(t('arch.dnd.zoneBoundary'));
+      } else if (r && r.ok) {
+        showToast(t('arch.dnd.moved', { name: m.name, prio: targetPrio }));
+        await loadLayers(false, { skipSidePanels: true });
+      }
+    });
+
+    // HTML5 Drag-and-Drop mod priority reordering (virtual-scroll safe)
+    let dragFromIdx = -1;
+    let dragFromFork = false;
+    let dragOverRow = null;
+    let dragDropAfter = false;
+
+    const clearDragVisuals = () => {
+      if (dragOverRow) {
+        dragOverRow.classList.remove('drag-over-top', 'drag-over-bottom');
+        dragOverRow = null;
+      }
+      listEl.querySelectorAll('.mod-row.dragging').forEach(el => el.classList.remove('dragging'));
+    };
+
+    listEl.addEventListener('dragstart', (e) => {
+      const row = e.target.closest('.mod-row');
+      if (!row) return;
+      const idx = Number(row.dataset.modIndex);
+      const m = modVScroll.byIndex.get(idx);
+      if (!m) return;
+      dragFromIdx = idx;
+      dragFromFork = !!m.isFork;
+      row.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(idx));
+      }
+    });
+
+    listEl.addEventListener('dragover', (e) => {
+      if (dragFromIdx < 0) return;
+      const row = e.target.closest('.mod-row');
+      if (!row) return;
+      const targetIdx = Number(row.dataset.modIndex);
+      const targetMod = modVScroll.byIndex.get(targetIdx);
+      if (!targetMod || targetIdx === dragFromIdx || !!targetMod.isFork !== dragFromFork) {
+        if (dragOverRow) {
+          dragOverRow.classList.remove('drag-over-top', 'drag-over-bottom');
+          dragOverRow = null;
+        }
+        return;
+      }
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      const rect = row.getBoundingClientRect();
+      const after = (e.clientY - rect.top) > (rect.height * 0.5);
+      if (dragOverRow && dragOverRow !== row) {
+        dragOverRow.classList.remove('drag-over-top', 'drag-over-bottom');
+      }
+      dragOverRow = row;
+      dragDropAfter = after;
+      row.classList.toggle('drag-over-top', !after);
+      row.classList.toggle('drag-over-bottom', after);
+    });
+
+    listEl.addEventListener('drop', async (e) => {
+      if (dragFromIdx < 0) return;
+      const row = e.target.closest('.mod-row');
+      const fromIdx = dragFromIdx;
+      const after = dragDropAfter;
+      dragFromIdx = -1;
+      clearDragVisuals();
+      if (!row || !state.layerData) return;
+      e.preventDefault();
+      const targetIdx = Number(row.dataset.modIndex);
+      const fromMod = modVScroll.byIndex.get(fromIdx);
+      const targetMod = modVScroll.byIndex.get(targetIdx);
+      if (!fromMod || !targetMod || targetIdx === fromIdx) return;
+      if (!!fromMod.isFork !== !!targetMod.isFork) {
+        showToast(t('arch.dnd.zoneBoundary'));
+        return;
+      }
+      let toIdx = after
+        ? (fromIdx < targetIdx ? targetIdx : targetIdx + 1)
+        : (fromIdx < targetIdx ? targetIdx - 1 : targetIdx);
+      toIdx = Math.max(0, Math.min(state.layerData.mods.length - 1, toIdx));
+      if (toIdx === fromIdx) return;
+      const r = await api('/api/mod/move', {
+        method: 'POST',
+        body: JSON.stringify({ profileId: state.activeProfileId, from: fromIdx, to: toIdx })
+      });
+      if (r && r.reason === 'zone_boundary') {
+        showToast(t('arch.dnd.zoneBoundary'));
+      } else if (r && r.ok) {
+        showToast(t('arch.dnd.moved', { name: fromMod.name, prio: toIdx + 1 }));
+        await loadLayers(false, { skipSidePanels: true });
+      }
+    });
+
+    listEl.addEventListener('dragend', () => {
+      dragFromIdx = -1;
+      clearDragVisuals();
+    });
+  }
+
+  function findFirstIndexAtY(offsets, y) {
+    let lo = 0, hi = offsets.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (offsets[mid + 1] <= y) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function paintModVirtualWindow(forceRepaint) {
+    const listEl = document.getElementById('modList');
+    if (!listEl || !modVScroll.mounted || !modVScroll.items.length) return;
+
+    const topSp = listEl.querySelector('.mod-vscroll-top');
+    const bodyEl = listEl.querySelector('.mod-vscroll-rows');
+    const botSp = listEl.querySelector('.mod-vscroll-bot');
+    if (!topSp || !bodyEl || !botSp) return;
+
+    const viewH = listEl.clientHeight || 640;
+    const scrollY = listEl.scrollTop;
+    const overscan = 16;
+    const total = modVScroll.items.length;
+
+    let start = Math.max(0, findFirstIndexAtY(modVScroll.offsets, scrollY) - overscan);
+    let end = findFirstIndexAtY(modVScroll.offsets, scrollY + viewH) + overscan + 1;
+    if (end > total) end = total;
+
+    if (!forceRepaint && start === modVScroll.lastStart && end === modVScroll.lastEnd) return;
+    modVScroll.lastStart = start;
+    modVScroll.lastEnd = end;
+
+    const topH = modVScroll.offsets[start] || 0;
+    const endY = modVScroll.offsets[end] ?? modVScroll.totalH;
+    const botH = Math.max(0, modVScroll.totalH - endY);
+    topSp.style.height = topH + 'px';
+    botSp.style.height = botH + 'px';
+
+    const tipRaise     = t('arch.tip.raise');
+    const tipLower     = t('arch.tip.lower');
+    const tipToggle    = t('arch.tip.toggle');
+    const tipPin       = t('fork.tip.pin');
+    const tipUnpin     = t('fork.tip.unpin');
+    const tipUnlink    = t('fork.tip.unlink');
+    const forkBadgeTxt = t('fork.badge');
+    const seLabel      = currentScriptExtenderLabel();
+
+    const parts = [];
+    for (let i = start; i < end; i++) {
+      const it = modVScroll.items[i];
+      if (it.type === 'divider') {
+        parts.push(`<div class="${it.cls}">${escHtml(it.text)}</div>`);
+        continue;
+      }
+      const m = it.m;
+      const hasOrphan = Array.isArray(m.missingMasters) && m.missingMasters.length > 0;
+      const cls = 'mod-row'
+        + (m.isFork ? ' is-fork' : '')
+        + (m.isFork && state.cleanTestMode ? ' fork-muted' : '')
+        + (hasOrphan ? ' has-orphan' : '')
+        + (m.enabled ? '' : ' disabled')
+        + (state.selectedModIdx === m.index ? ' selected' : '');
+
+      let confHtml = '<span class="badge-clean">—</span>';
+      if (m.winCount > 0 || m.loseCount > 0) {
+        confHtml = '';
+        if (m.winCount > 0)  confHtml += `<span class="badge-win" title="${escHtml(t('arch.tip.wins', { count: m.winCount }))}">▲${m.winCount}</span>`;
+        if (m.loseCount > 0) confHtml += `<span class="badge-lose" title="${escHtml(t('arch.tip.loses', { count: m.loseCount }))}">▼${m.loseCount}</span>`;
+      }
+      const forkBadge   = m.isFork ? `<span class="fork-tag">${escHtml(forkBadgeTxt)}</span>` : '';
+      const orphanBadge = hasOrphan ? `<span class="orphan-tag" title="${escHtml(m.missingMasters.join(' | '))}">${escHtml(t('fork.orphan.badge'))} (${m.missingMasters.length})</span>` : '';
+      const f4seBadge   = (m.strata || []).includes('f4se') ? `<span class="mod-tag">${escHtml(seLabel)}</span>` : '';
+      const unlinkHtml  = m.isFork ? `<button class="row-act-btn unlink" title="${escHtml(tipUnlink)}">✕</button>` : '';
+      const safeName    = escHtml(m.name);
+
+      parts.push(`
+        <div class="${cls}" data-mod-index="${m.index}" draggable="true">
+          <div class="mod-name-cell">
+            <span class="stratum-dot ${dotClassForMod(m)}"></span>
+            <span class="mod-title" title="${safeName}">${safeName}</span>
+            ${forkBadge}${orphanBadge}${f4seBadge}
+          </div>
+          <div class="prio-cell">
+            <button class="move-btn" data-dir="-1" title="${escHtml(tipRaise)}">▲</button>
+            <span class="prio-num" title="${escHtml(t('arch.dnd.jumpTip'))}">${m.priority}</span>
+            <button class="move-btn" data-dir="1" title="${escHtml(tipLower)}">▼</button>
+          </div>
+          <div class="conf-cell">${confHtml}</div>
+          <div class="size-cell">${formatBytes(m.totalBytes)}</div>
+          <div class="act-cell">
+            <button class="row-act-btn pin" title="${escHtml(m.isFork ? tipUnpin : tipPin)}">⎇</button>
+            ${unlinkHtml}
+            <div class="chk-box ${m.enabled ? 'on' : ''}" title="${escHtml(tipToggle)}">${m.enabled ? '✓' : ''}</div>
+          </div>
+        </div>
+      `);
+    }
+    bodyEl.innerHTML = parts.join('');
+  }
+
   function renderModTable() {
+    bindModListDelegation();
     const listEl = document.getElementById('modList');
     if (!state.layerData) return;
     const q = state.search.trim().toLowerCase();
@@ -2578,137 +3098,64 @@
     });
 
     if (!filtered.length) {
+      modVScroll.items = [];
+      modVScroll.offsets = [];
+      modVScroll.totalH = 0;
+      modVScroll.mounted = false;
       listEl.innerHTML = `<div class="loading-state">${t('arch.emptyFilter')}</div>`;
       return;
     }
 
-    const tipRaise  = t('arch.tip.raise');
-    const tipLower  = t('arch.tip.lower');
-    const tipToggle = t('arch.tip.toggle');
-    const tipPin    = t('fork.tip.pin');
-    const tipUnpin  = t('fork.tip.unpin');
-    const tipUnlink = t('fork.tip.unlink');
-    const forkBadgeTxt = t('fork.badge');
-
+    const { rowH, divH } = getModRowMetrics();
     const hasAnyFork = filtered.some(m => m.isFork);
     const hasAnyBase = filtered.some(m => !m.isFork);
     let emittedForkBanner = false;
     let emittedBaseBanner = false;
 
-    const frag = document.createDocumentFragment();
-    filtered.forEach(m => {
+    const items = [];
+    const offsets = [];
+    const byIndex = new Map();
+    let y = 0;
+
+    for (let i = 0; i < filtered.length; i++) {
+      const m = filtered[i];
       if (hasAnyFork && m.isFork && !emittedForkBanner) {
-        const div = document.createElement('div');
-        div.className = 'zone-divider ' + (state.cleanTestMode ? 'zone-muted' : 'zone-fork');
-        div.textContent = t(state.cleanTestMode ? 'fork.zone.muted' : 'fork.zone.user');
-        frag.appendChild(div);
+        items.push({
+          type: 'divider',
+          cls: 'zone-divider ' + (state.cleanTestMode ? 'zone-muted' : 'zone-fork'),
+          text: t(state.cleanTestMode ? 'fork.zone.muted' : 'fork.zone.user')
+        });
+        offsets.push(y);
+        y += divH;
         emittedForkBanner = true;
       }
       if (hasAnyFork && hasAnyBase && !m.isFork && !emittedBaseBanner) {
-        const div = document.createElement('div');
-        div.className = 'zone-divider zone-base';
-        div.textContent = t('fork.zone.base');
-        frag.appendChild(div);
+        items.push({
+          type: 'divider',
+          cls: 'zone-divider zone-base',
+          text: t('fork.zone.base')
+        });
+        offsets.push(y);
+        y += divH;
         emittedBaseBanner = true;
       }
+      items.push({ type: 'mod', m });
+      offsets.push(y);
+      y += rowH;
+      byIndex.set(m.index, m);
+    }
+    offsets.push(y);
 
-      const hasOrphan = Array.isArray(m.missingMasters) && m.missingMasters.length > 0;
-      const row = document.createElement('div');
-      row.className = 'mod-row'
-        + (m.isFork ? ' is-fork' : '')
-        + (m.isFork && state.cleanTestMode ? ' fork-muted' : '')
-        + (hasOrphan ? ' has-orphan' : '')
-        + (m.enabled ? '' : ' disabled')
-        + (state.selectedModIdx === m.index ? ' selected' : '');
+    modVScroll.items = items;
+    modVScroll.offsets = offsets;
+    modVScroll.totalH = y;
+    modVScroll.byIndex = byIndex;
 
-      let confHtml = '<span class="badge-clean">—</span>';
-      if (m.winCount > 0 || m.loseCount > 0) {
-        confHtml = '';
-        if (m.winCount > 0)  confHtml += `<span class="badge-win" title="${t('arch.tip.wins', { count: m.winCount })}">▲${m.winCount}</span>`;
-        if (m.loseCount > 0) confHtml += `<span class="badge-lose" title="${t('arch.tip.loses', { count: m.loseCount })}">▼${m.loseCount}</span>`;
-      }
-      const forkBadge   = m.isFork ? `<span class="fork-tag">${forkBadgeTxt}</span>` : '';
-      const orphanBadge = hasOrphan ? `<span class="orphan-tag" title="${m.missingMasters.join(' | ')}">${t('fork.orphan.badge')} (${m.missingMasters.length})</span>` : '';
-      const f4seBadge   = (m.strata || []).includes('f4se') ? `<span class="mod-tag">${currentScriptExtenderLabel()}</span>` : '';
-      const unlinkHtml  = m.isFork ? `<button class="row-act-btn unlink" title="${tipUnlink}">✕</button>` : '';
-
-      row.innerHTML = `
-        <div class="mod-name-cell">
-          <span class="stratum-dot ${dotClassForMod(m)}"></span>
-          <span class="mod-title" title="${m.name}">${m.name}</span>
-          ${forkBadge}${orphanBadge}${f4seBadge}
-        </div>
-        <div class="prio-cell">
-          <button class="move-btn" data-dir="-1" title="${tipRaise}">▲</button>
-          <span>${m.priority}</span>
-          <button class="move-btn" data-dir="1" title="${tipLower}">▼</button>
-        </div>
-        <div class="conf-cell">${confHtml}</div>
-        <div class="size-cell">${formatBytes(m.totalBytes)}</div>
-        <div class="act-cell">
-          <button class="row-act-btn pin" title="${m.isFork ? tipUnpin : tipPin}">⎇</button>
-          ${unlinkHtml}
-          <div class="chk-box ${m.enabled ? 'on' : ''}" title="${tipToggle}">${m.enabled ? '✓' : ''}</div>
-        </div>
-      `;
-
-      row.querySelector('.chk-box').onclick = async (e) => {
-        e.stopPropagation();
-        await api('/api/mod/toggle', {
-          method: 'POST',
-          body: JSON.stringify({ profileId: state.activeProfileId, index: m.index })
-        });
-        showToast(t(m.enabled ? 'toast.disabled' : 'toast.enabled', { name: m.name }));
-        await loadLayers(true);
-      };
-
-      row.querySelector('.row-act-btn.pin').onclick = async (e) => {
-        e.stopPropagation();
-        const r = await api('/api/fork/toggle-zone', {
-          method: 'POST',
-          body: JSON.stringify({ profileId: state.activeProfileId, index: m.index })
-        });
-        if (r.ok) {
-          showToast(t(r.isFork ? 'fork.toast.pinned' : 'fork.toast.unpinned', { name: r.name }));
-          await loadLayers(true);
-        }
-      };
-
-      const unlinkBtn = row.querySelector('.row-act-btn.unlink');
-      if (unlinkBtn) {
-        unlinkBtn.onclick = async (e) => {
-          e.stopPropagation();
-          const r = await api('/api/fork/remove', {
-            method: 'POST',
-            body: JSON.stringify({ profileId: state.activeProfileId, index: m.index })
-          });
-          if (r.ok) {
-            showToast(t('fork.toast.removed', { name: r.removedName }));
-            await loadLayers(true);
-          }
-        };
-      }
-
-      row.querySelectorAll('.move-btn').forEach(mb => {
-        mb.onclick = async (e) => {
-          e.stopPropagation();
-          const dir = Number(mb.dataset.dir);
-          const toIdx = m.index + dir;
-          if (toIdx < 0 || toIdx >= state.layerData.mods.length) return;
-          await api('/api/mod/move', {
-            method: 'POST',
-            body: JSON.stringify({ profileId: state.activeProfileId, from: m.index, to: toIdx })
-          });
-          await loadLayers(true);
-        };
-      });
-
-      row.onclick = () => openConflictDrawer(m.index);
-      frag.appendChild(row);
-    });
-
-    listEl.innerHTML = '';
-    listEl.appendChild(frag);
+    if (!modVScroll.mounted || !listEl.querySelector('.mod-vscroll-rows')) {
+      listEl.innerHTML = '<div class="mod-vscroll-top"></div><div class="mod-vscroll-rows"></div><div class="mod-vscroll-bot"></div>';
+      modVScroll.mounted = true;
+    }
+    paintModVirtualWindow(true);
   }
 
   async function openConflictDrawer(modIdx) {
@@ -2751,10 +3198,16 @@
     renderModTable();
   };
 
-  // Filters & 3D VFS Stack Slice Selection
+  // Filters & 3D VFS Stack Slice Selection (debounced search for 4,000+ mod lists)
+  let modSearchTimer = 0;
   document.getElementById('modSearch').addEventListener('input', (e) => {
     state.search = e.target.value;
-    renderModTable();
+    clearTimeout(modSearchTimer);
+    modSearchTimer = setTimeout(() => {
+      const listEl = document.getElementById('modList');
+      if (listEl) listEl.scrollTop = 0;
+      renderModTable();
+    }, 110);
   });
   document.querySelectorAll('.filter-pill').forEach(p => {
     p.onclick = () => {
@@ -5546,13 +5999,23 @@
     }
   }
 
-  async function pollTelemetry() {
+  let _telHiddenSkip = 0;
+  async function pollTelemetry(forceNow = false) {
+    if (!forceNow && document.hidden) {
+      _telHiddenSkip = (_telHiddenSkip + 1) % 5;
+      if (_telHiddenSkip !== 0) return;
+    } else {
+      _telHiddenSkip = 0;
+    }
     try {
       const tel = await api('/api/telemetry');
       state.lastTelemetry = tel;
       applyTelemetryToDom(tel);
     } catch (_) {}
   }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) pollTelemetry(true);
+  });
 
   // ---- FEEDBACK / BUG REPORT MODAL (api.stratum-core.com -> private R2 stratum-feedback) ----
   let fbCategory = 'bug';
@@ -5846,10 +6309,30 @@
         body: JSON.stringify({
           downloadUrl: latestOtaInfo.downloadUrl,
           sha256: latestOtaInfo.sha256,
-          version: latestOtaInfo.latestVersion
+          version: latestOtaInfo.latestVersion,
+          channel: latestOtaInfo.channel || 'beta',
+          sizeBytes: latestOtaInfo.sizeBytes || 0,
+          signature: latestOtaInfo.signature || ''
         })
       });
-      if (!r || !r.ok) throw new Error('start_failed');
+      if (!r || !r.ok) {
+        const errCode = (r && r.error) ? r.error : 'start_failed';
+        if (errCode === 'game_running_close_before_update') {
+          const ex = (r && r.runningExe) ? r.runningExe : 'game';
+          txt.textContent = isRuUi()
+            ? `⚠ Сначала закройте запущенную игру (${ex}), чтобы безопасно обновить VFS DLL.`
+            : `⚠ Please close the running game (${ex}) first so StratumVFS_x64.dll can update cleanly.`;
+        } else if (errCode === 'invalid_ota_signature') {
+          txt.textContent = isRuUi()
+            ? '🛡 Криптоподпись манифеста OTA не прошла проверку (обновление отклонено).'
+            : '🛡 OTA manifest cryptographic signature verification failed (update rejected).';
+        } else {
+          txt.textContent = `⚠ ${errCode}`;
+        }
+        btn.disabled = false;
+        btn.textContent = t('ota.btnRetry');
+        return;
+      }
       while (true) {
         await new Promise(res => setTimeout(res, 220));
         const st = await api('/api/updater/status');
@@ -5881,6 +6364,23 @@
       btn.textContent = t('ota.btnRetry');
     }
   });
+
+  async function checkLastOtaResult() {
+    try {
+      const r = await api('/api/updater/last-result');
+      if (!r || !r.present) return;
+      if (r.ok && !r.rolledBack) {
+        showToast(isRuUi()
+          ? `✓ STRATUM успешно обновлён до v${r.version} по воздуху!`
+          : `✓ STRATUM updated cleanly to v${r.version} over the air!`);
+      } else if (r.rolledBack) {
+        showToast(isRuUi()
+          ? `⚠ Обновление v${r.version} откачено (файл был занят — закройте игру и повторите)`
+          : `⚠ Update v${r.version} rolled back (file locked — close the game and retry)`);
+      }
+    } catch (_) {}
+  }
+  setTimeout(checkLastOtaResult, 900);
 
   // ---- v1.2.0: LIVE SIDEBAR SUMMARY, EDITABLE PATHS, STORAGE DRIVES & 3-STEP ONBOARDING WIZARD ----
   let storageDrivesCache = null;

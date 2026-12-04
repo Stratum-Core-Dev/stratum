@@ -49,6 +49,7 @@ struct VirtualRoot {
     const ShmIndexDirEntry* dirIndex = nullptr;
     uint32_t dirIndexCount = 0;
     uint32_t shmWhiteoutCount = 0; // Zero-copy SHM whiteouts (supports 150k+ Turbo Archive masks in 0 ms / 0 RAM!)
+    bool hasDirShmWhiteouts = false;
     bool hasShmIndex = false;
 };
 
@@ -79,6 +80,7 @@ struct VirtualHandleState {
     // Lazy directory enumeration state
     bool enumInitialized = false;
     std::wstring enumMask;
+    std::shared_ptr<const std::vector<MergedDirEntry>> enumRoRef;
     std::vector<MergedDirEntry> enumEntries;
     size_t enumCursor = 0;
 };
@@ -449,10 +451,12 @@ bool IsWhiteout(size_t rootIdx, const std::wstring& relLower) {
     // 1. Zero-copy, zero-lock O(log N) SHM whiteout check (handles 150k+ Turbo Archive masks in <0.2 us!)
     if (g_roots[rootIdx].shmWhiteoutCount > 0) {
         if (IsShmWhiteoutExact(rootIdx, relLower)) return true;
-        size_t pos = relLower.find(L'\\');
-        while (pos != std::wstring::npos) {
-            if (IsShmWhiteoutExact(rootIdx, std::wstring_view(relLower.data(), pos))) return true;
-            pos = relLower.find(L'\\', pos + 1);
+        if (g_roots[rootIdx].hasDirShmWhiteouts) {
+            size_t pos = relLower.find(L'\\');
+            while (pos != std::wstring::npos) {
+                if (IsShmWhiteoutExact(rootIdx, std::wstring_view(relLower.data(), pos))) return true;
+                pos = relLower.find(L'\\', pos + 1);
+            }
         }
     }
     // 2. Dynamic runtime whiteouts (DeleteFile / Rename during session)
@@ -1093,6 +1097,7 @@ void SortMergedDirEntries(std::vector<MergedDirEntry>& entries) {
 }
 
 void BuildMergedDirectory(VirtualHandleState& state, const std::wstring& filterMaskLower) {
+    state.enumRoRef.reset();
     state.enumEntries.clear();
     state.enumCursor = 0;
 
@@ -1160,8 +1165,8 @@ void BuildMergedDirectory(VirtualHandleState& state, const std::wstring& filterM
 
         bool anyWhiteouts = g_hasAnyWhiteout.load(std::memory_order_acquire);
         if (!hasNarrowMask && seen.empty() && !anyWhiteouts) {
-            // Ultra-fast path: zero hashing, zero sorting, zero syscalls!
-            state.enumEntries = *roEntries;
+            // Ultra-fast zero-copy path: zero hashing, zero sorting, zero vector copy, zero syscalls!
+            state.enumRoRef = roEntries;
             return;
         }
 
@@ -1350,8 +1355,9 @@ NTSTATUS HandleVirtualQueryDir(HANDLE fileHandle, HANDLE event, NtIoStatusBlock*
     BYTE* prevEntry = nullptr;
     size_t writtenCount = 0;
 
-    while (st.enumCursor < st.enumEntries.size()) {
-        const MergedDirEntry& ent = st.enumEntries[st.enumCursor];
+    const auto& enumVec = st.enumRoRef ? *st.enumRoRef : st.enumEntries;
+    while (st.enumCursor < enumVec.size()) {
+        const MergedDirEntry& ent = enumVec[st.enumCursor];
         if (!MatchDosWildcard(st.enumMask, ent.nameLower)) {
             ++st.enumCursor;
             continue;
@@ -2632,10 +2638,16 @@ bool LoadSharedManifest() {
     for (size_t ri = 0; ri < g_roots.size(); ++ri) {
         auto& vr = g_roots[ri];
         uint32_t cnt = 0;
+        bool anyDirW = false;
         for (uint32_t fi = 0; fi < vr.fileIndexCount; ++fi) {
-            if ((vr.fileIndex[fi].flags & INDEX_FLAG_WHITEOUT) != 0) ++cnt;
+            uint32_t fl = vr.fileIndex[fi].flags;
+            if ((fl & INDEX_FLAG_WHITEOUT) != 0) {
+                ++cnt;
+                if ((fl & INDEX_FLAG_IS_DIR) != 0) anyDirW = true;
+            }
         }
         vr.shmWhiteoutCount = cnt;
+        vr.hasDirShmWhiteouts = anyDirW;
     }
     return !g_roots.empty();
 }

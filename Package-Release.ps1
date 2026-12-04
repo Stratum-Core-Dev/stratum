@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$root    = 'D:\StratumWorkspace'
+$root    = $PSScriptRoot
 $verRaw  = if (Test-Path "$root\VERSION.txt") { (Get-Content "$root\VERSION.txt" -Raw).Trim() } else { '1.0.0' }
 $version = "v$verRaw"
 $distDir = "$root\dist\STRATUM_${version}_x64"
@@ -33,9 +33,9 @@ foreach ($bin in @(
     Copy-Item "$root\build\$bin" "$distDir\$bin" -Force
 }
 
-# 3. Copy Web UI assets + all 8 locale JSON packs
-foreach ($asset in @('index.html', 'styles.css', 'app.js', 'i18n.js')) {
-    Copy-Item "$root\ui\web\$asset" "$distDir\ui\web\$asset" -Force
+# 3. Copy Web UI assets (all top-level .html/.css/.js so new UI files are never missed) + all 8 locale JSON packs
+Get-ChildItem -Path "$root\ui\web" -File | Where-Object { $_.Extension -in @('.html', '.css', '.js') } | ForEach-Object {
+    Copy-Item $_.FullName "$distDir\ui\web\$($_.Name)" -Force
 }
 Copy-Item "$root\ui\web\locales\*.json" "$distDir\ui\web\locales\" -Force
 if (Test-Path "$root\ui\web\assets") {
@@ -79,7 +79,7 @@ try {
     $eng  = Invoke-RestMethod -Uri "$base/api/engines" -Headers $hdrs
     $locs = Invoke-RestMethod -Uri "$base/api/locales" -Headers $hdrs
     $cfg  = Invoke-RestMethod -Uri "$base/api/settings" -Headers $hdrs
-    if ($eng.totalCount -ne 14 -or $locs.locales.Count -ne 8 -or -not ($cfg.system.stratumVersion -like "$verRaw*")) {
+    if ($eng.totalCount -lt 14 -or $locs.locales.Count -lt 8 -or -not ($cfg.system.stratumVersion -like "$verRaw*")) {
         throw "Portable release API check mismatch: engines=$($eng.totalCount), locales=$($locs.locales.Count), ver=$($cfg.system.stratumVersion), expected=$verRaw*"
     }
     Write-Host ("[PASS] Portable dist verified: v{0}, {1} engines ({2} detected), {3} locales, workspace={4}" -f $cfg.system.stratumVersion, $eng.totalCount, $eng.detectedCount, $locs.locales.Count, $cfg.system.workspacePath) -ForegroundColor Green

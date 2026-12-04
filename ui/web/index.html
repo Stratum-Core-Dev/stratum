@@ -248,6 +248,8 @@
                 <button class="filter-pill" data-filter="conflicts" data-i18n="arch.filter.conflicts">CONFLICTS</button>
                 <button class="filter-pill" data-filter="f4se" data-i18n="arch.filter.f4se">F4SE</button>
                 <button class="clean-test-btn" id="btnCleanTestMode" data-i18n="fork.clean.btnOff" data-i18n-title="fork.clean.tip">🧪 Clean Test</button>
+                <button class="action-btn violet small" id="archToolsBtn" data-i18n-title="tools.btn.open" title="VFS Tools (xEdit / BodySlide / Pandora)">🛠</button>
+                <button class="action-btn ghost small" id="archAutoSortBtn" data-i18n-title="autosort.btn.tip" title="Auto-Sort Plugins (TES4 MAST)">⇅</button>
                 <button class="action-btn cyan small" id="archDisplayBtn" data-i18n-title="display.btn.open" title="Экран и графика">🖥</button>
                 <button class="action-btn ghost small" id="archSavesBtn" data-i18n-title="saves.btn.open" title="Сохранения">💾</button>
                 <button class="fork-add-btn" id="btnOpenForkModal" data-i18n="arch.btn.addFork">+ Fork Mod</button>
@@ -415,15 +417,11 @@
               </div>
 
               <div class="player-actions">
-                <button class="action-btn cyan" id="playerGoNexusBtn" data-i18n="nexus.player.btnGo">🌐 Скачать коллекцию с Nexus</button>
-                <button class="action-btn emerald" id="playerGoTransBtn" data-i18n="trans.player.btnGo">🌍 Найти переводы (RU)</button>
-                <button class="action-btn cyan" id="playerDisplayBtn" data-i18n="display.btn.open">🖥 Экран и графика</button>
                 <button class="action-btn ghost" id="playerAutopilotBtn" data-i18n="autopilot.btn.run">⚙ Автонастройка сборки</button>
                 <button class="action-btn violet pro-only-btn" id="playerGoWabbajackBtn" data-i18n="player.btn.wabbajack">📦 Import .wabbajack</button>
                 <button class="action-btn emerald pro-only-btn" id="playerAddForkBtn" data-i18n="fork.player.btnAdd">⎇ Add Custom Mod (User Fork)</button>
                 <button class="action-btn violet pro-only-btn" id="playerSnapBtn" data-i18n="player.btn.snap">◷ Create Snapshot</button>
                 <button class="action-btn ghost pro-only-btn" id="playerVerifyBtn" data-i18n="player.btn.verify">⬡ Verify Integrity</button>
-                <button class="action-btn ghost pro-only-btn" id="playerGoArchBtn" data-i18n="player.btn.arch">❖ Open Mod List</button>
               </div>
             </div>
           </div>
@@ -1339,6 +1337,51 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
           <div class="settings-footer-actions">
             <button class="action-btn ghost small" id="forkCancelBtn" data-i18n="fork.modal.btnCancel">Cancel</button>
             <button class="action-btn emerald small" id="forkSubmitBtn" data-i18n="fork.modal.btnSubmit">Pin to User Fork</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
+    <!-- =========================================================================
+         3D EMERGING EXTERNAL VFS TOOLS MODAL (xEdit / BodySlide / Pandora / DynDOLOD)
+         ========================================================================= -->
+    <div class="settings-stage fork-stage" id="toolsStage" aria-hidden="true">
+      <div class="settings-backdrop" id="toolsBackdrop"></div>
+      <section class="settings-monolith fork-monolith tools-monolith" id="toolsModal" role="dialog" aria-modal="true">
+        <div class="settings-beam"></div>
+        <header class="settings-header">
+          <div class="settings-title-block">
+            <div class="settings-eyebrow" data-i18n="tools.modal.eyebrow">STRATUM VFS • VIRTUALIZED EXTERNAL TOOLS</div>
+            <h2 class="settings-h2" data-i18n="tools.modal.title">Run Tools Inside VFS</h2>
+            <p class="settings-sub" data-i18n="tools.modal.sub">Launch FO4Edit, SSEEdit, BodySlide, Pandora, DynDOLOD or any .exe directly inside the active VFS. All outputs land cleanly in overwrite\Data.</p>
+          </div>
+          <button class="settings-close-btn" id="toolsCloseBtn" data-i18n-title="win.close" title="Close">✕</button>
+        </header>
+
+        <div class="fork-modal-body tools-modal-body">
+          <div class="vfs-tools-list" id="vfsToolsList">
+            <div class="loading-state" data-i18n="tools.modal.scanning">Scanning game &amp; VFS strata for modding tools...</div>
+          </div>
+
+          <div class="vfs-tools-add-box">
+            <div class="srow-label" data-i18n="tools.modal.addTitle">Add Custom Executable (.exe)</div>
+            <div class="fork-path-input-row" style="margin-top:6px">
+              <input type="text" class="search-input fork-full-input" id="toolPathInput" data-i18n-placeholder="tools.modal.pathPlaceholder" placeholder="D:\Tools\FO4Edit\FO4Edit.exe" />
+              <button class="action-btn cyan small" id="toolBrowseBtn" data-i18n="tools.modal.browse">📂 Browse...</button>
+            </div>
+            <div class="vfs-tools-add-grid">
+              <input type="text" class="search-input" id="toolNameInput" data-i18n-placeholder="tools.modal.namePlaceholder" placeholder="Tool name (optional)" />
+              <input type="text" class="search-input" id="toolArgsInput" data-i18n-placeholder="tools.modal.argsPlaceholder" placeholder="CLI args (e.g. -fo4 -autoload)" />
+              <button class="action-btn emerald small" id="toolAddBtn" data-i18n="tools.modal.btnAdd">+ Add</button>
+            </div>
+          </div>
+        </div>
+
+        <footer class="settings-footer">
+          <span class="settings-ver">StratumVFS_x64 • COW → overwrite\Data</span>
+          <div class="settings-footer-actions">
+            <button class="action-btn ghost small" id="toolsRefreshBtn" data-i18n="tools.modal.btnRefresh">↻ Rescan</button>
+            <button class="action-btn ghost small" id="toolsDoneBtn" data-i18n="win.close">Close</button>
           </div>
         </footer>
       </section>

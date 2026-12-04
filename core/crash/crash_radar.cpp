@@ -367,17 +367,18 @@ void AttributeAndDiagnose(CrashFinding& f,
                           const std::string& gameName,
                           int orphanedMastersCount) {
     // 1. Resolve owning VFS stratum (try faulting module -> stack modules -> mentioned assets!)
-    const VfsFileOwner* owner = nullptr;
+    VfsFileOwner ownerVal;
+    bool hasOwner = false;
     if (!f.faultingModule.empty() && !IsSystemOrCoreModule(ToLowerA(f.faultingModule))) {
-        owner = vfsIndex.ResolveModuleOrAsset(f.faultingModule);
+        hasOwner = vfsIndex.ResolveModuleOrAsset(f.faultingModule, ownerVal);
     }
-    if (!owner) {
+    if (!hasOwner) {
         for (const auto& sm : f.stackModules) {
             size_t pl = sm.find('+');
             std::string mod = (pl == std::string::npos) ? sm : sm.substr(0, pl);
             if (IsSystemOrCoreModule(ToLowerA(mod))) continue;
-            owner = vfsIndex.ResolveModuleOrAsset(mod);
-            if (owner) {
+            hasOwner = vfsIndex.ResolveModuleOrAsset(mod, ownerVal);
+            if (hasOwner) {
                 if (f.faultingModule.empty() || IsSystemOrCoreModule(ToLowerA(f.faultingModule))) {
                     f.faultingModule = mod;
                     f.faultingOffset = (pl == std::string::npos) ? "" : sm.substr(pl);
@@ -386,22 +387,22 @@ void AttributeAndDiagnose(CrashFinding& f,
             }
         }
     }
-    if (!owner) {
+    if (!hasOwner) {
         for (const auto& asset : f.mentionedAssets) {
-            owner = vfsIndex.ResolveModuleOrAsset(asset);
-            if (owner) break;
+            hasOwner = vfsIndex.ResolveModuleOrAsset(asset, ownerVal);
+            if (hasOwner) break;
         }
     }
 
-    if (owner) {
-        f.culpritModIndex = owner->modIndex;
-        f.culpritPriority = owner->priority;
-        f.culpritModName  = owner->modName;
-        f.culpritIsFork   = owner->isFork;
-        f.culpritFileRel  = owner->relPath;
+    if (hasOwner) {
+        f.culpritModIndex = ownerVal.modIndex;
+        f.culpritPriority = ownerVal.priority;
+        f.culpritModName  = ownerVal.modName;
+        f.culpritIsFork   = ownerVal.isFork;
+        f.culpritFileRel  = ownerVal.relPath;
         std::string sha;
         uint64_t sz = 0;
-        if (Sha256File(owner->fullPath, sha, sz)) {
+        if (Sha256File(ownerVal.fullPath, sha, sz)) {
             f.culpritFileSha256 = sha;
         }
     }
@@ -425,10 +426,10 @@ void AttributeAndDiagnose(CrashFinding& f,
         f.confidence    = "high";
     } else if (relLow.ends_with(".nif") || relLow.ends_with(".hkx") || detLow.find("bsfadenode") != std::string::npos || detLow.find("bskininstance") != std::string::npos) {
         f.diagnosisCode = "mesh_or_skeleton_crash";
-        f.confidence    = owner ? "high" : "medium";
+        f.confidence    = hasOwner ? "high" : "medium";
     } else if (relLow.ends_with(".dds") || detLow.find("directxtex") != std::string::npos || detLow.find("bsresource::loosedds") != std::string::npos) {
         f.diagnosisCode = "texture_dds_crash";
-        f.confidence    = owner ? "high" : "medium";
+        f.confidence    = hasOwner ? "high" : "medium";
     } else if (relLow.ends_with(".ba2") || detLow.find("ba2") != std::string::npos) {
         f.diagnosisCode = "ba2_limit_or_corrupt";
         f.confidence    = "medium";
@@ -437,13 +438,13 @@ void AttributeAndDiagnose(CrashFinding& f,
         f.confidence    = "medium";
     } else if (f.parserId == "red4ext") {
         f.diagnosisCode = "red4ext_plugin_crash";
-        f.confidence    = owner ? "high" : "medium";
-    } else if (owner && fmLow.ends_with(".dll")) {
+        f.confidence    = hasOwner ? "high" : "medium";
+    } else if (hasOwner && fmLow.ends_with(".dll")) {
         f.diagnosisCode = "plugin_dll_crash";
         f.confidence    = "high";
     } else if (f.parserId == "stratum_abort") {
         f.diagnosisCode = "abort_trace";
-        f.confidence    = owner ? "high" : "medium";
+        f.confidence    = hasOwner ? "high" : "medium";
     } else {
         f.diagnosisCode = "generic_engine_ctd";
         f.confidence    = "low";
@@ -461,7 +462,7 @@ void AttributeAndDiagnose(CrashFinding& f,
     if (!f.faultingModule.empty()) {
         rep << "Faulting Module: " << f.faultingModule << f.faultingOffset << "\n";
     }
-    if (owner) {
+    if (hasOwner) {
         rep << "Owning VFS Stratum: [" << (f.culpritIsFork ? "USER FORK" : "BASE PACK") << "] "
             << f.culpritModName << " (Priority #" << f.culpritPriority << ")\n";
         rep << "Virtual File: " << f.culpritFileRel << "\n";
@@ -493,32 +494,110 @@ void AttributeAndDiagnose(CrashFinding& f,
 
 } // namespace
 
-void VfsAttributionIndex::AddFile(int modIndex, int priority, const std::string& modName, bool isFork,
-                                  const std::string& relOrig, const std::wstring& fullPath) {
-    std::string relLow = ToLowerA(relOrig);
-    for (char& c : relLow) if (c == '/') c = '\\';
-    std::string baseLow = BaseNameA(relLow);
-
-    VfsFileOwner owner{ modIndex, priority, modName, isFork, relOrig, fullPath };
-    byRelPath.try_emplace(relLow, owner);
-    if (!baseLow.empty()) {
-        byBaseName.try_emplace(baseLow, std::move(owner));
-    }
+VfsAttributionIndex::VfsAttributionIndex(VfsAttributionIndex&& other) noexcept
+    : mods(std::move(other.mods)),
+      entries(std::move(other.entries)),
+      lookupBuilt(other.lookupBuilt),
+      byRelPath(std::move(other.byRelPath)),
+      byBaseName(std::move(other.byBaseName)) {
+    other.lookupBuilt = false;
 }
 
-const VfsFileOwner* VfsAttributionIndex::ResolveModuleOrAsset(const std::string& nameOrRel) const {
-    if (nameOrRel.empty()) return nullptr;
+VfsAttributionIndex& VfsAttributionIndex::operator=(VfsAttributionIndex&& other) noexcept {
+    if (this != &other) {
+        mods        = std::move(other.mods);
+        entries     = std::move(other.entries);
+        lookupBuilt = other.lookupBuilt;
+        byRelPath   = std::move(other.byRelPath);
+        byBaseName  = std::move(other.byBaseName);
+        other.lookupBuilt = false;
+    }
+    return *this;
+}
+
+uint32_t VfsAttributionIndex::RegisterMod(int modIndex, int priority, const std::string& modName,
+                                          bool isFork, const std::wstring& rootDir) {
+    uint32_t id = static_cast<uint32_t>(mods.size());
+    mods.push_back(VfsModMeta{ modIndex, priority, modName, isFork, rootDir });
+    return id;
+}
+
+void VfsAttributionIndex::ReserveEntries(size_t n) {
+    entries.reserve(n);
+}
+
+void VfsAttributionIndex::AddFileCompact(uint32_t modMetaIdx, const std::string& relOrig) {
+    if (modMetaIdx >= mods.size()) return;
+    entries.push_back(VfsCompactEntry{ modMetaIdx, relOrig });
+}
+
+void VfsAttributionIndex::AddFile(int modIndex, int priority, const std::string& modName, bool isFork,
+                                  const std::string& relOrig, const std::wstring& fullPath) {
+    std::wstring relW = Utf8ToWide(relOrig);
+    std::wstring rootDir;
+    if (fullPath.size() > relW.size() + 1) {
+        rootDir = fullPath.substr(0, fullPath.size() - relW.size() - 1);
+    }
+    uint32_t modMetaIdx = 0;
+    if (!mods.empty() && mods.back().modIndex == modIndex && mods.back().rootDir == rootDir) {
+        modMetaIdx = static_cast<uint32_t>(mods.size() - 1);
+    } else {
+        modMetaIdx = RegisterMod(modIndex, priority, modName, isFork, rootDir);
+    }
+    AddFileCompact(modMetaIdx, relOrig);
+}
+
+void VfsAttributionIndex::EnsureLookupBuilt() const {
+    std::lock_guard<std::mutex> lk(lookupMu);
+    if (lookupBuilt) return;
+    byRelPath.reserve(entries.size());
+    byBaseName.reserve(entries.size());
+    for (uint32_t i = 0; i < static_cast<uint32_t>(entries.size()); ++i) {
+        std::string relLow = ToLowerA(entries[i].relOrig);
+        for (char& c : relLow) if (c == '/') c = '\\';
+        byRelPath.try_emplace(relLow, i);
+        std::string baseLow = BaseNameA(relLow);
+        if (!baseLow.empty()) {
+            byBaseName.try_emplace(std::move(baseLow), i);
+        }
+    }
+    lookupBuilt = true;
+}
+
+bool VfsAttributionIndex::ResolveModuleOrAsset(const std::string& nameOrRel, VfsFileOwner& outOwner) const {
+    if (nameOrRel.empty() || entries.empty()) return false;
+    EnsureLookupBuilt();
+
     std::string low = ToLowerA(nameOrRel);
     for (char& c : low) if (c == '/') c = '\\';
     if (low.rfind("data\\", 0) == 0) low = low.substr(5);
 
+    uint32_t foundIdx = ~0u;
     auto it = byRelPath.find(low);
-    if (it != byRelPath.end()) return &it->second;
+    if (it != byRelPath.end()) {
+        foundIdx = it->second;
+    } else {
+        std::string base = BaseNameA(low);
+        auto it2 = byBaseName.find(base);
+        if (it2 != byBaseName.end()) {
+            foundIdx = it2->second;
+        }
+    }
+    if (foundIdx >= entries.size()) return false;
 
-    std::string base = BaseNameA(low);
-    auto it2 = byBaseName.find(base);
-    if (it2 != byBaseName.end()) return &it2->second;
-    return nullptr;
+    const auto& ent = entries[foundIdx];
+    if (ent.modMetaIdx >= mods.size()) return false;
+    const auto& mod = mods[ent.modMetaIdx];
+
+    outOwner.modIndex = mod.modIndex;
+    outOwner.priority = mod.priority;
+    outOwner.modName  = mod.modName;
+    outOwner.isFork   = mod.isFork;
+    outOwner.relPath  = ent.relOrig;
+    outOwner.fullPath = mod.rootDir.empty()
+        ? Utf8ToWide(ent.relOrig)
+        : (mod.rootDir + L"\\" + Utf8ToWide(ent.relOrig));
+    return true;
 }
 
 SessionForensics ParseSessionForensics(const std::string& vfsLogContent) {

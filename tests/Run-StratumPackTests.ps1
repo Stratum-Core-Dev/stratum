@@ -111,7 +111,8 @@ Write-Host '=== P4: StratumPack verify + tamper detection + --repair self-healin
 & $pack verify --target "$sb\TargetInstall" --game "$sb\Game"
 Assert-Pack ($LASTEXITCODE -eq 0) 'P4a: clean verify passed (0 missing, 0 corrupted)'
 
-# Deliberately corrupt 1 file & delete 1 file!
+# Deliberately replace 1 installed file with corrupted bytes (unlink first so NTFS hardlink doesn't mutate local CAS repo!) & delete 1 file!
+Remove-Item "$sb\TargetInstall\mods\ModAlpha\shared.txt" -Force
 [System.IO.File]::WriteAllText("$sb\TargetInstall\mods\ModAlpha\shared.txt", 'CORRUPTED_BYTES', $utf8NoBom)
 Remove-Item "$sb\TargetInstall\mods\ModBeta\beta_only.txt" -Force
 

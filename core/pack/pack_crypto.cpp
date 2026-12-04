@@ -248,6 +248,96 @@ std::string Sha256Bytes(const uint8_t* data, size_t len) {
     return BytesToHexLower(digest, 32);
 }
 
+// Official STRATUM OTA Release Signing Public Key (Windows CNG BCRYPT_ECCPUBLIC_BLOB, ECDSA P-256, 72 bytes).
+// Private key is non-exportable in Windows CNG ("Stratum.OTA.ReleaseSigning.ECDSA256.v1").
+static constexpr uint8_t kStratumOtaPubKeyBlob[72] = {
+    0x45, 0x43, 0x53, 0x31, 0x20, 0x00, 0x00, 0x00, 0x7f, 0xad, 0x79, 0xee,
+    0xa6, 0x08, 0xcb, 0x50, 0x5f, 0xb4, 0xc8, 0x91, 0xb4, 0xfe, 0x81, 0xb1,
+    0xb8, 0x7c, 0x99, 0xc2, 0xfc, 0xac, 0x02, 0x50, 0xe5, 0x17, 0xf5, 0xec,
+    0x0b, 0xca, 0x2b, 0xbf, 0x5a, 0x26, 0x9a, 0xbb, 0xc7, 0x00, 0x64, 0xff,
+    0x5a, 0x14, 0x40, 0xfb, 0x1a, 0x47, 0x2e, 0x50, 0x1b, 0xcd, 0x4e, 0xeb,
+    0x76, 0x76, 0xc1, 0x69, 0xe8, 0xc9, 0x6d, 0x28, 0xe8, 0xe1, 0xd5, 0x21
+};
+
+static bool HexToBytesStrict(const std::string& hex, std::vector<uint8_t>& out) {
+    out.clear();
+    if (hex.empty() || (hex.size() & 1u) != 0) return false;
+    out.reserve(hex.size() / 2);
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    for (size_t i = 0; i < hex.size(); i += 2) {
+        int hi = nibble(hex[i]);
+        int lo = nibble(hex[i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out.push_back(static_cast<uint8_t>((hi << 4) | lo));
+    }
+    return true;
+}
+
+std::string BuildOtaCanonicalMessage(const std::string& version,
+                                     const std::string& channel,
+                                     const std::string& sha256Lower,
+                                     uint64_t sizeBytes,
+                                     const std::string& downloadUrl) {
+    std::string shaLow = sha256Lower;
+    for (char& c : shaLow) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return "STRATUM-OTA-V1\n" + version + "\n" + channel + "\n" + shaLow + "\n" +
+           std::to_string(sizeBytes) + "\n" + downloadUrl;
+}
+
+bool VerifyOtaManifestSignature(const std::string& version,
+                                const std::string& channel,
+                                const std::string& sha256Lower,
+                                uint64_t sizeBytes,
+                                const std::string& downloadUrl,
+                                const std::string& signatureHex,
+                                const uint8_t* overridePubKeyBlob72) {
+    if (!g_sha256Alg) InitCrypto();
+    if (!g_sha256Alg || version.empty() || channel.empty() || sha256Lower.size() != 64 || downloadUrl.empty()) {
+        return false;
+    }
+    std::vector<uint8_t> sigBytes;
+    if (!HexToBytesStrict(signatureHex, sigBytes) || sigBytes.size() != 64) {
+        return false;
+    }
+
+    std::string canonical = BuildOtaCanonicalMessage(version, channel, sha256Lower, sizeBytes, downloadUrl);
+    std::vector<uint8_t> hashObj(g_hashObjLen);
+    BCRYPT_HASH_HANDLE hHash = nullptr;
+    if (BCryptCreateHash(g_sha256Alg, &hHash, hashObj.data(), g_hashObjLen, nullptr, 0, 0) != 0) return false;
+    if (BCryptHashData(hHash, reinterpret_cast<PUCHAR>(const_cast<char*>(canonical.data())),
+                       static_cast<ULONG>(canonical.size()), 0) != 0) {
+        BCryptDestroyHash(hHash);
+        return false;
+    }
+    uint8_t digest[32]{};
+    bool hashOk = (BCryptFinishHash(hHash, digest, sizeof(digest), 0) == 0);
+    BCryptDestroyHash(hHash);
+    if (!hashOk) return false;
+
+    BCRYPT_ALG_HANDLE hEcdsa = nullptr;
+    if (BCryptOpenAlgorithmProvider(&hEcdsa, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) != 0 || !hEcdsa) {
+        return false;
+    }
+    const uint8_t* pubBlob = overridePubKeyBlob72 ? overridePubKeyBlob72 : kStratumOtaPubKeyBlob;
+    BCRYPT_KEY_HANDLE hKey = nullptr;
+    NTSTATUS stImp = BCryptImportKeyPair(hEcdsa, nullptr, BCRYPT_ECCPUBLIC_BLOB, &hKey,
+                                         const_cast<PUCHAR>(pubBlob), 72, 0);
+    bool verified = false;
+    if (stImp == 0 && hKey) {
+        NTSTATUS stVer = BCryptVerifySignature(hKey, nullptr, digest, sizeof(digest),
+                                               sigBytes.data(), static_cast<ULONG>(sigBytes.size()), 0);
+        verified = (stVer == 0);
+        BCryptDestroyKey(hKey);
+    }
+    BCryptCloseAlgorithmProvider(hEcdsa, 0);
+    return verified;
+}
+
 bool IsLikelyIncompressibleExt(const std::wstring& relPath) {
     size_t dot = relPath.rfind(L'.');
     if (dot == std::wstring::npos) return false;

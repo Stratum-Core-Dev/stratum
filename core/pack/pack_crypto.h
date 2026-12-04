@@ -26,6 +26,23 @@ bool Sha256File(const std::wstring& path, std::string& outHexLower, uint64_t& ou
 // SHA-256 of in-memory bytes.
 std::string Sha256Bytes(const uint8_t* data, size_t len);
 
+// Canonical signing string for STRATUM OTA release manifests (v1).
+std::string BuildOtaCanonicalMessage(const std::string& version,
+                                     const std::string& channel,
+                                     const std::string& sha256Lower,
+                                     uint64_t sizeBytes,
+                                     const std::string& downloadUrl);
+
+// Hardware Windows CNG ECDSA P-256 (SHA-256) OTA manifest signature verification.
+// When overridePubKeyBlob72 is nullptr, verifies against the official embedded STRATUM OTA public key.
+bool VerifyOtaManifestSignature(const std::string& version,
+                                const std::string& channel,
+                                const std::string& sha256Lower,
+                                uint64_t sizeBytes,
+                                const std::string& downloadUrl,
+                                const std::string& signatureHex,
+                                const uint8_t* overridePubKeyBlob72 = nullptr);
+
 // Returns true if extension is already compressed (skipping CPU-heavy compression).
 bool IsLikelyIncompressibleExt(const std::wstring& relPath);
 

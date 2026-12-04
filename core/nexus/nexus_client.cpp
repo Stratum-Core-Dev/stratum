@@ -157,6 +157,33 @@ struct HttpReply {
     std::string error;
 };
 
+// Shared thread-safe WinHTTP sessions for automatic TCP Keep-Alive & TLS session reuse
+// across parallel Nexus API and CDN download workers (MSDN: session handles are thread-safe).
+HINTERNET GetSharedWinHttpSession(bool forDownload) {
+    auto createSess = [](DWORD recvTimeoutMs) -> HINTERNET {
+        std::wstring ua = Utf8ToWide(std::string("STRATUM/") + STRATUM_VERSION_STR + " (Windows x64)");
+        HINTERNET h = WinHttpOpen(ua.c_str(),
+                                  WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (h) {
+            WinHttpSetTimeouts(h, 15000, 15000, 30000, recvTimeoutMs);
+            DWORD maxConns = 8;
+            WinHttpSetOption(h, WINHTTP_OPTION_MAX_CONNS_PER_SERVER, &maxConns, sizeof(maxConns));
+#ifdef WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL
+            DWORD http2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
+            WinHttpSetOption(h, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &http2, sizeof(http2));
+#endif
+        }
+        return h;
+    };
+    if (forDownload) {
+        static HINTERNET s_dlSession = createSess(120000);
+        return s_dlSession;
+    }
+    static HINTERNET s_apiSession = createSess(60000);
+    return s_apiSession;
+}
+
 HttpReply WinHttpJsonRequest(const std::string& methodUtf8,
                              const std::string& fullUrl,
                              const std::string& apiKey,
@@ -166,16 +193,11 @@ HttpReply WinHttpJsonRequest(const std::string& methodUtf8,
     auto u = SplitUrl(fullUrl);
     if (!u.ok) { rep.error = "invalid_url"; return rep; }
 
-    std::wstring ua = Utf8ToWide(std::string("STRATUM/") + STRATUM_VERSION_STR + " (Windows x64)");
-    HINTERNET hSession = WinHttpOpen(ua.c_str(),
-                                     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET hSession = GetSharedWinHttpSession(false);
     if (!hSession) { rep.error = "winhttp_open_failed"; return rep; }
-    WinHttpSetTimeouts(hSession, 15000, 15000, 30000, 60000);
 
     HINTERNET hConnect = WinHttpConnect(hSession, u.host.c_str(), u.port, 0);
     if (!hConnect) {
-        WinHttpCloseHandle(hSession);
         rep.error = "winhttp_connect_failed";
         return rep;
     }
@@ -186,7 +208,6 @@ HttpReply WinHttpJsonRequest(const std::string& methodUtf8,
                                         nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
     if (!hReq) {
         WinHttpCloseHandle(hConnect);
-        WinHttpCloseHandle(hSession);
         rep.error = "winhttp_request_failed";
         return rep;
     }
@@ -220,7 +241,6 @@ HttpReply WinHttpJsonRequest(const std::string& methodUtf8,
         DWORD le = GetLastError();
         WinHttpCloseHandle(hReq);
         WinHttpCloseHandle(hConnect);
-        WinHttpCloseHandle(hSession);
         rep.error = "network_error_" + std::to_string(le);
         return rep;
     }
@@ -250,7 +270,6 @@ HttpReply WinHttpJsonRequest(const std::string& methodUtf8,
 
     WinHttpCloseHandle(hReq);
     WinHttpCloseHandle(hConnect);
-    WinHttpCloseHandle(hSession);
     return rep;
 }
 
@@ -1306,22 +1325,17 @@ bool DownloadUrlToFile(const std::string& url,
     EnsureDirectoriesW(ParentDirW(destPath));
     std::wstring tmpPath = destPath + L".part";
 
-    std::wstring ua = Utf8ToWide(std::string("STRATUM/") + STRATUM_VERSION_STR + " (Windows x64)");
-    HINTERNET hSession = WinHttpOpen(ua.c_str(),
-                                     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET hSession = GetSharedWinHttpSession(true);
     if (!hSession) { outError = "winhttp_open_failed"; return false; }
-    WinHttpSetTimeouts(hSession, 15000, 15000, 30000, 120000);
 
     HINTERNET hConnect = WinHttpConnect(hSession, u.host.c_str(), u.port, 0);
-    if (!hConnect) { WinHttpCloseHandle(hSession); outError = "winhttp_connect_failed"; return false; }
+    if (!hConnect) { outError = "winhttp_connect_failed"; return false; }
 
     DWORD flags = u.isHttps ? WINHTTP_FLAG_SECURE : 0;
     HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", u.pathAndQuery.c_str(),
                                         nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
     if (!hReq) {
         WinHttpCloseHandle(hConnect);
-        WinHttpCloseHandle(hSession);
         outError = "winhttp_req_failed";
         return false;
     }
@@ -1332,7 +1346,7 @@ bool DownloadUrlToFile(const std::string& url,
     if (!WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(hReq, nullptr)) {
         outError = "download_send_failed_" + std::to_string(GetLastError());
-        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
+        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect);
         return false;
     }
 
@@ -1341,7 +1355,7 @@ bool DownloadUrlToFile(const std::string& url,
                         WINHTTP_HEADER_NAME_BY_INDEX, &status, &stLen, WINHTTP_NO_HEADER_INDEX);
     if (status < 200 || status >= 300) {
         outError = "download_http_" + std::to_string(status);
-        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
+        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect);
         return false;
     }
 
@@ -1355,11 +1369,11 @@ bool DownloadUrlToFile(const std::string& url,
     HANDLE hFile = CreateFileW(ToLongPathW(tmpPath).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hFile == INVALID_HANDLE_VALUE) {
         outError = "cannot_create_file";
-        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession);
+        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConnect);
         return false;
     }
 
-    std::vector<uint8_t> buf(128 * 1024);
+    std::vector<uint8_t> buf(256 * 1024);
     uint64_t doneBytes = 0;
     auto t0 = std::chrono::steady_clock::now();
     bool ok = true;
@@ -1387,7 +1401,6 @@ bool DownloadUrlToFile(const std::string& url,
     CloseHandle(hFile);
     WinHttpCloseHandle(hReq);
     WinHttpCloseHandle(hConnect);
-    WinHttpCloseHandle(hSession);
 
     if (!ok) {
         DeleteFileW(ToLongPathW(tmpPath).c_str());
@@ -1411,12 +1424,25 @@ bool ExtractModArchive(const std::wstring& archivePath,
     }
 
     std::wstring sevenZip;
-    const wchar_t* szCands[] = {
-        L"C:\\Program Files\\7-Zip\\7z.exe",
-        L"C:\\Program Files (x86)\\7-Zip\\7z.exe"
-    };
-    for (const wchar_t* c : szCands) {
-        if (GetFileAttributesW(c) != INVALID_FILE_ATTRIBUTES) { sevenZip = c; break; }
+    std::vector<std::wstring> szCands;
+    wchar_t modPath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, modPath, MAX_PATH) > 0) {
+        std::wstring exeDir = ParentDirW(modPath);
+        if (!exeDir.empty()) {
+            szCands.push_back(exeDir + L"\\7z.exe");
+            szCands.push_back(exeDir + L"\\7za.exe");
+            szCands.push_back(exeDir + L"\\tools\\7z.exe");
+            std::wstring parDir = ParentDirW(exeDir);
+            if (!parDir.empty() && parDir != exeDir) {
+                szCands.push_back(parDir + L"\\tools\\7z.exe");
+                szCands.push_back(parDir + L"\\tools\\7za.exe");
+            }
+        }
+    }
+    szCands.push_back(L"C:\\Program Files\\7-Zip\\7z.exe");
+    szCands.push_back(L"C:\\Program Files (x86)\\7-Zip\\7z.exe");
+    for (const auto& c : szCands) {
+        if (GetFileAttributesW(c.c_str()) != INVALID_FILE_ATTRIBUTES) { sevenZip = c; break; }
     }
 
     DWORD exitCode = 1;

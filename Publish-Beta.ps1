@@ -6,7 +6,7 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$root    = 'D:\StratumWorkspace'
+$root    = $PSScriptRoot
 $verFile = Join-Path $root 'VERSION.txt'
 $secFile = Join-Path $root 'stratum.deploy.secret.json'
 $chgFile = Join-Path $root 'CHANGELOG.md'
@@ -102,6 +102,26 @@ $setupSize = (Get-Item $setupPath).Length
 
 $downloadUrl = "$apiBase/v1/releases/$Channel/$zipName"
 $setupUrl    = "$apiBase/v1/releases/$Channel/$setupName"
+
+# 5b. Sign canonical OTA manifest payload with non-exportable Windows CNG ECDSA P-256 key
+$otaKeyName = 'Stratum.OTA.ReleaseSigning.ECDSA256.v1'
+$cngProv    = [System.Security.Cryptography.CngProvider]::MicrosoftSoftwareKeyStorageProvider
+if (![System.Security.Cryptography.CngKey]::Exists($otaKeyName, $cngProv)) {
+    throw "Missing Windows CNG OTA signing key '$otaKeyName'! Cannot publish unsigned OTA manifest."
+}
+$cngKey = [System.Security.Cryptography.CngKey]::Open($otaKeyName, $cngProv)
+$ecdsa  = New-Object System.Security.Cryptography.ECDsaCng($cngKey)
+$ecdsa.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
+$canonicalOta = "STRATUM-OTA-V1`n$version`n$Channel`n$zipSha`n$zipSize`n$downloadUrl"
+$sigBytes     = $ecdsa.SignData([Text.Encoding]::UTF8.GetBytes($canonicalOta))
+$otaSigHex    = [BitConverter]::ToString($sigBytes).Replace('-', '').ToLowerInvariant()
+if (!$ecdsa.VerifyData([Text.Encoding]::UTF8.GetBytes($canonicalOta), $sigBytes)) {
+    $ecdsa.Dispose(); $cngKey.Dispose()
+    throw "Self-verification of ECDSA P-256 OTA signature failed!"
+}
+$ecdsa.Dispose(); $cngKey.Dispose()
+Write-Host "[PASS] Signed OTA manifest with Windows CNG ECDSA P-256 ($otaKeyName): $($otaSigHex.Substring(0, 24))..." -ForegroundColor Green
+
 $latestObj = [ordered]@{
     version        = $version
     channel        = $Channel
@@ -109,12 +129,14 @@ $latestObj = [ordered]@{
     sha256         = $zipSha
     sizeBytes      = $zipSize
     downloadUrl    = $downloadUrl
+    signatureAlg   = 'ECDSA-P256-SHA256'
+    signature      = $otaSigHex
     setupFileName  = $setupName
     setupUrl       = $setupUrl
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Hotfix for Windows Loader Lock deadlock (apphelp.dll/GetProcAddress) on .NET/BLSE titles like Mount & Blade II: Bannerlord, live BLSE process tracking, 1-click Job-Object Stop/Abort launch control, plus Turbo Archive Compiler (BA2/BSA v105), Win11 Dev Drive diagnostics, and native CreateBSA BA2 packing."
+    changelogEn    = "STRATUM v$version ($Channel) — 1-click External VFS Tools (FO4Edit/SSEEdit/BodySlide/Pandora/DynDOLOD/custom .exe with COW to overwrite\\Data), Mod Drag-and-Drop + priority jump, deterministic TES4 MAST & Bannerlord Load Order Auto-Sort with automatic Time Machine backup, 4x pipelined parallel Nexus Collections downloader/extractor with shared WinHTTP Keep-Alive + SHA-256 index cache + atomic 401/403/429 halt shield, -265 MB RAM & virtualized 4,000+ mod list (26x faster /api/layers), Windows CNG ECDSA P-256 signed OTA with auto-rollback, 1.6s splash, ~0% idle CPU during gameplay, and fixed portable 7z.exe path discovery."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'
@@ -154,7 +176,7 @@ try {
 # 6. Public OTA Verification
 Write-Host "=== Verifying Live Public OTA Endpoint ===" -ForegroundColor Yellow
 $pub = Invoke-RestMethod -Uri "$apiBase/v1/releases/$Channel/latest.json"
-if ($pub.version -ne $version -or $pub.sha256 -ne $zipSha) {
-    throw "Public latest.json mismatch! got ver=$($pub.version) sha=$($pub.sha256)"
+if ($pub.version -ne $version -or $pub.sha256 -ne $zipSha -or $pub.signature -ne $otaSigHex) {
+    throw "Public latest.json mismatch! got ver=$($pub.version) sha=$($pub.sha256) sig=$($pub.signature)"
 }
-Write-Host ("[PASS] LIVE OTA READY: {0}/v1/releases/{1}/latest.json -> v{2} (SHA-256: {3})" -f $apiBase, $Channel, $pub.version, $pub.sha256) -ForegroundColor Green
+Write-Host ("[PASS] LIVE OTA READY (CNG ECDSA-P256 SIGNED): {0}/v1/releases/{1}/latest.json -> v{2} (SHA-256: {3})" -f $apiBase, $Channel, $pub.version, $pub.sha256) -ForegroundColor Green

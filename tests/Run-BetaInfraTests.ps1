@@ -243,10 +243,79 @@ server.listen(0, "127.0.0.1", () => {
     } while ($stGood.running -and (Get-Date) -lt $dlGood)
     $cmdExists = ($stGood.stagingScript -and (Test-Path $stGood.stagingScript))
     $cmdText   = if ($cmdExists) { [IO.File]::ReadAllText($stGood.stagingScript) } else { "" }
-    $hasRollback = $cmdText -match 'rollback_prev'
+    $hasRollback = ($cmdText -match 'rollback_prev') -and ($cmdText -match 'if errorlevel 1 goto :rollback') -and ($cmdText -match ':rollback') -and ($cmdText -match 'last_ota_result\.json')
     $preservesUserData = ($cmdText -notmatch 'profiles\\') -and ($cmdText -notmatch 'cas_cache') -and ($cmdText -notmatch 'stratum\.nexus')
     Assert-True ($stGood.done -eq $true -and $stGood.ok -eq $true -and $stGood.readyToRestart -eq $true -and $cmdExists -and $hasRollback -and $preservesUserData) `
-        "T5b: OTA downloaded, verified CNG SHA-256, extracted StratumUI.exe & staged atomic rollback_prev updater (user data untouched)"
+        "T5b: OTA downloaded, verified CNG SHA-256, extracted StratumUI.exe & staged atomic error-checked rollback updater (user data untouched)"
+
+    # ---- T5c: OTA ECDSA P-256 Tampered Signature Rejection (HTTP 403) ----
+    $tamperSigStatus = 0
+    $tamperSigBody = ""
+    try {
+        $badSigReq = @{
+            downloadUrl = $chkNew.downloadUrl
+            sha256 = $testZipSha
+            version = "9.9.9"
+            channel = "beta"
+            sizeBytes = $testZipSize
+            signature = ("ab" * 64)
+            requireSignature = $true
+            dryRun = $true
+        } | ConvertTo-Json
+        Invoke-RestMethod -Method Post -Uri "$base/api/updater/apply" -Headers $hdrs -ContentType "application/json" -Body $badSigReq -ErrorAction Stop | Out-Null
+    } catch {
+        if ($_.Exception.Response) {
+            $tamperSigStatus = [int]$_.Exception.Response.StatusCode
+            if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
+                $tamperSigBody = [string]$_.ErrorDetails.Message
+            } else {
+                $st = $_.Exception.Response.GetResponseStream()
+                if ($st -and $st.CanSeek) { $st.Position = 0 }
+                if ($st) { $tamperSigBody = (New-Object System.IO.StreamReader($st)).ReadToEnd() }
+            }
+        }
+    }
+    Assert-True ($tamperSigStatus -eq 403 -and $tamperSigBody -match 'invalid_ota_signature') `
+        "T5c: OTA CNG ECDSA P-256 verifier rejected forged manifest signature with HTTP 403 ($tamperSigBody)"
+
+    # ---- T5d: Real Windows CNG ECDSA P-256 Signature Acceptance (when developer signing key is present) ----
+    $otaKeyName = 'Stratum.OTA.ReleaseSigning.ECDSA256.v1'
+    $cngProv = [System.Security.Cryptography.CngProvider]::MicrosoftSoftwareKeyStorageProvider
+    if ([System.Security.Cryptography.CngKey]::Exists($otaKeyName, $cngProv)) {
+        $ck = [System.Security.Cryptography.CngKey]::Open($otaKeyName, $cngProv)
+        $ec = New-Object System.Security.Cryptography.ECDsaCng($ck)
+        $ec.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
+        $canon = "STRATUM-OTA-V1`n9.9.9`nbeta`n$testZipSha`n$testZipSize`n$($chkNew.downloadUrl)"
+        $realSigHex = [BitConverter]::ToString($ec.SignData([Text.Encoding]::UTF8.GetBytes($canon))).Replace('-', '').ToLowerInvariant()
+        $ec.Dispose(); $ck.Dispose()
+
+        $goodSigReq = @{
+            downloadUrl = $chkNew.downloadUrl
+            sha256 = $testZipSha
+            version = "9.9.9"
+            channel = "beta"
+            sizeBytes = $testZipSize
+            signature = $realSigHex
+            requireSignature = $true
+            dryRun = $true
+        } | ConvertTo-Json
+        $sigStart = Invoke-RestMethod -Method Post -Uri "$base/api/updater/apply" -Headers $hdrs -ContentType "application/json" -Body $goodSigReq
+        $dlSig = (Get-Date).AddSeconds(20)
+        $stSig = $null
+        do {
+            Start-Sleep -Milliseconds 150
+            $stSig = Invoke-RestMethod -Uri "$base/api/updater/status" -Headers $hdrs
+        } while ($stSig.running -and (Get-Date) -lt $dlSig)
+        Assert-True ($sigStart.ok -eq $true -and $stSig.done -eq $true -and $stSig.ok -eq $true) `
+            "T5d: Real Windows CNG ECDSA P-256 signed OTA manifest verified & accepted cleanly"
+    }
+
+    # ---- T5e: Post-Restart /api/updater/last-result one-shot consumption ----
+    [IO.File]::WriteAllText("$stageDir\last_ota_result.json", '{"ok":true,"rolledBack":false,"version":"1.3.0","error":""}', [Text.UTF8Encoding]::new($false))
+    $lr1 = Invoke-RestMethod -Uri "$base/api/updater/last-result" -Headers $hdrs
+    $lr2 = Invoke-RestMethod -Uri "$base/api/updater/last-result" -Headers $hdrs
+    Assert-True ($lr1.present -eq $true -and $lr1.ok -eq $true -and $lr1.version -eq "1.3.0" -and $lr2.present -eq $false) `
+        "T5e: /api/updater/last-result reports post-restart OTA outcome once and auto-consumes cleanly"
 
     # ---- T6: WebView2 UI Assets & Scroll-Jump Guard Verification ----
     $html = [IO.File]::ReadAllText("$ws\ui\web\index.html")

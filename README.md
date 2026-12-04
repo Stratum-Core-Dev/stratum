@@ -1,15 +1,15 @@
 # STRATUM — Multi-Engine Mod Management Platform & Native C++20 VFS Engine
 
 <p align="center">
-  <strong>Clean-Room C++20 x64 Virtual File System • Multi-Engine Architecture (14 Games & Growing) • Zero-Copy Profiles • CAS Delta Engine</strong><br/>
+  <strong>Clean-Room C++20 x64 Virtual File System • Multi-Engine Architecture (14+ Games & Growing) • Zero-Copy Profiles • CAS Delta Engine</strong><br/>
   <a href="https://stratum-core.com"><strong>Official Website (stratum-core.com)</strong></a> •
   <a href="https://github.com/Stratum-Core-Dev/stratum/releases"><strong>Downloads & Releases</strong></a> •
   <a href="#supported-games--real-verification-status"><strong>Verification Status</strong></a> •
-  <a href="#support-development-"><strong>Buy Us a Coffee ☕</strong></a> •
+  <a href="#support-development-"><strong>Buy Me a Coffee ☕</strong></a> •
   <a href="#russian--описание-на-русском"><strong>Русская версия</strong></a>
 </p>
 
-> **Active Beta (`v1.2.20-beta`):** STRATUM is in **active beta development** — we are continuously testing it across real games, improving performance, and expanding engine support. Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
+> **Active Beta (`v1.3.0-beta`):** STRATUM is in **active beta development** — I am continuously testing it across real games, improving performance, and expanding modular engine support via JSON adapters. Bug reports, live game test reports, locale translations, and new game definitions in `engines/catalog.json` are warmly welcome!
 
 ---
 

@@ -411,7 +411,18 @@ std::vector<uint8_t> SerializeShmV2(const std::vector<RootSpec>& roots,
                      + totalDirs * sizeof(stratum::ShmIndexDirEntry)
                      + totalDirRefs * sizeof(uint32_t);
 
-    std::vector<uint8_t> buf(fixedSize, 0);
+    size_t strPoolBytes = 0;
+    for (size_t i = 0; i < roots.size(); ++i) {
+        strPoolBytes += (roots[i].virtualRoot.size() + 1) * sizeof(wchar_t);
+        strPoolBytes += (roots[i].overwrite.size() + 1) * sizeof(wchar_t);
+        for (const auto& lp : roots[i].layers) strPoolBytes += (lp.size() + 1) * sizeof(wchar_t);
+        for (const auto& f : indices[i].files) strPoolBytes += (f.relLower.size() + 1) * sizeof(wchar_t);
+        for (const auto& d : indices[i].dirs)  strPoolBytes += (d.relLower.size() + 1) * sizeof(wchar_t);
+    }
+
+    std::vector<uint8_t> buf;
+    buf.reserve(fixedSize + strPoolBytes);
+    buf.resize(fixedSize, 0);
 
     auto appendStr = [&](const std::wstring& s, uint32_t& outOff, uint32_t& outChars) {
         outOff = static_cast<uint32_t>(buf.size());

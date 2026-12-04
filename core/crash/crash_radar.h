@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -15,16 +16,49 @@ struct VfsFileOwner {
     std::wstring fullPath;
 };
 
+struct VfsModMeta {
+    int modIndex = -1;
+    int priority = 0;
+    std::string modName;
+    bool isFork = false;
+    std::wstring rootDir;
+};
+
+struct VfsCompactEntry {
+    uint32_t modMetaIdx = 0;
+    std::string relOrig;
+};
+
 struct VfsAttributionIndex {
-    // Lowercase relative path -> winning owner (highest VFS priority)
-    std::unordered_map<std::string, VfsFileOwner> byRelPath;
-    // Lowercase basename (e.g. "randommainmenu.dll", "armor.dds", "my.esp") -> winning owner
-    std::unordered_map<std::string, VfsFileOwner> byBaseName;
+    // Compact single-copy storage (~15 MB vs ~350 MB on 224k files):
+    // Mod metadata stored once per mod; relative paths stored once per winning file;
+    // full paths reconstructed on demand; hash lookup maps built lazily ONLY when Crash Radar queries them.
+    std::vector<VfsModMeta> mods;
+    std::vector<VfsCompactEntry> entries;
+
+    mutable std::mutex lookupMu;
+    mutable bool lookupBuilt = false;
+    mutable std::unordered_map<std::string, uint32_t> byRelPath;
+    mutable std::unordered_map<std::string, uint32_t> byBaseName;
+
+    VfsAttributionIndex() = default;
+    VfsAttributionIndex(VfsAttributionIndex&& other) noexcept;
+    VfsAttributionIndex& operator=(VfsAttributionIndex&& other) noexcept;
+    VfsAttributionIndex(const VfsAttributionIndex&) = delete;
+    VfsAttributionIndex& operator=(const VfsAttributionIndex&) = delete;
+
+    uint32_t RegisterMod(int modIndex, int priority, const std::string& modName,
+                         bool isFork, const std::wstring& rootDir);
+    void ReserveEntries(size_t n);
+    void AddFileCompact(uint32_t modMetaIdx, const std::string& relOrig);
 
     void AddFile(int modIndex, int priority, const std::string& modName, bool isFork,
                  const std::string& relOrig, const std::wstring& fullPath);
 
-    const VfsFileOwner* ResolveModuleOrAsset(const std::string& nameOrRel) const;
+    bool ResolveModuleOrAsset(const std::string& nameOrRel, VfsFileOwner& outOwner) const;
+
+private:
+    void EnsureLookupBuilt() const;
 };
 
 struct SessionForensics {

@@ -143,12 +143,24 @@ bool RunHiddenProcessW(const std::wstring& cmdLine) {
 }
 
 std::wstring Find7zOrTarW(bool& outIs7z) {
-    static const wchar_t* k7zCands[] = {
-        L"C:\\Program Files\\7-Zip\\7z.exe",
-        L"C:\\Program Files (x86)\\7-Zip\\7z.exe",
-        L"D:\\StratumWorkspace\\tools\\7z.exe"
-    };
-    for (const wchar_t* c : k7zCands) {
+    std::vector<std::wstring> cands;
+    wchar_t modPath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, modPath, MAX_PATH) > 0) {
+        std::wstring exeDir = ParentDirW(modPath);
+        if (!exeDir.empty()) {
+            cands.push_back(exeDir + L"\\7z.exe");
+            cands.push_back(exeDir + L"\\7za.exe");
+            cands.push_back(exeDir + L"\\tools\\7z.exe");
+            std::wstring parDir = ParentDirW(exeDir);
+            if (!parDir.empty() && parDir != exeDir) {
+                cands.push_back(parDir + L"\\tools\\7z.exe");
+                cands.push_back(parDir + L"\\tools\\7za.exe");
+            }
+        }
+    }
+    cands.push_back(L"C:\\Program Files\\7-Zip\\7z.exe");
+    cands.push_back(L"C:\\Program Files (x86)\\7-Zip\\7z.exe");
+    for (const auto& c : cands) {
         if (FileExistsLocalW(c)) { outIs7z = true; return c; }
     }
     outIs7z = false;

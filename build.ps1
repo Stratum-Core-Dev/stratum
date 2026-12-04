@@ -8,6 +8,10 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $commonFlags = @(
     '-std=c++20',
     '-O2',
+    '-ffunction-sections',
+    '-fdata-sections',
+    '-Wl,--gc-sections',
+    '-s',
     '-Wall',
     '-Wextra',
     '-static-libgcc',

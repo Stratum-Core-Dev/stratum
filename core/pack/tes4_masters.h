@@ -10,8 +10,9 @@ namespace stratum::pack {
 
 // Clean-room Bethesda TES4 binary plugin header parser (.esp / .esm / .esl).
 // Reads only the TES4 header + MAST subrecords (typically < 4 KB) in microseconds.
-inline bool ExtractTes4Masters(const std::wstring& pluginPath, std::vector<std::string>& outMasters) {
+inline bool ExtractTes4Masters(const std::wstring& pluginPath, std::vector<std::string>& outMasters, uint32_t* outFlags = nullptr) {
     outMasters.clear();
+    if (outFlags) *outFlags = 0;
     std::wstring lp = ToLongPathW(pluginPath);
     HANDLE h = CreateFileW(lp.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -26,6 +27,12 @@ inline bool ExtractTes4Masters(const std::wstring& pluginPath, std::vector<std::
     if (std::memcmp(hdr, "TES4", 4) != 0) {
         CloseHandle(h);
         return false;
+    }
+
+    if (outFlags) {
+        uint32_t fl = 0;
+        std::memcpy(&fl, hdr + 8, 4);
+        *outFlags = fl;
     }
 
     uint32_t dataSize = 0;

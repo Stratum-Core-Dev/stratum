@@ -36,7 +36,7 @@ constexpr UINT WM_APP_BROWSER_CLOSE  = WM_APP + 22;
 constexpr UINT WM_APP_BROWSER_HUD    = WM_APP + 23;
 constexpr UINT WM_APP_BROWSER_DL_CMD = WM_APP + 24;
 constexpr UINT_PTR kSplashTimerId = 1001;
-constexpr float kSplashDurationSec = 5.0f;
+constexpr float kSplashDurationSec = 1.6f;
 
 HWND g_hwnd = nullptr;
 HWND g_splashHwnd = nullptr;
@@ -242,23 +242,23 @@ void RenderDesktopSplashFrame(float tSec) {
     const float invImgW = 1.0f / static_cast<float>(std::max(1, g_splash.imgW));
     const float invImgH = 1.0f / static_cast<float>(std::max(1, g_splash.imgH));
 
-    // Silky cinematic fade-in (0.0 -> 0.65s) and graceful dissolve (4.35 -> 5.0s)
-    const float fadeIn  = Smoothstep(0.0f, 0.65f, tSec);
-    const float fadeOut = 1.0f - Smoothstep(4.35f, kSplashDurationSec, tSec);
+    // Snappy cinematic fade-in (0.0 -> 0.24s) and crisp dissolve (1.32 -> 1.60s)
+    const float fadeIn  = Smoothstep(0.0f, 0.24f, tSec);
+    const float fadeOut = 1.0f - Smoothstep(1.32f, kSplashDurationSec, tSec);
     const float env     = fadeIn * fadeOut;
 
-    // Pass 1: brilliant diagonal sunlight sweeping S -> T -> R -> A -> T -> U -> M (0.35s -> 2.25s)
-    float p1Prog = (tSec - 0.35f) / 1.90f;
+    // Pass 1: brilliant diagonal sunlight sweeping S -> T -> R -> A -> T -> U -> M (0.10s -> 0.85s)
+    float p1Prog = (tSec - 0.10f) / 0.75f;
     float p1Amp  = (p1Prog > 0.0f && p1Prog < 1.0f) ? (std::sin(p1Prog * 3.14159265f)) : 0.0f;
     float p1Pos  = -0.22f + 1.44f * EaseInOutCubic(p1Prog);
 
-    // Pass 2: warm molten champagne-gold reflection sweeping back M -> S (1.75s -> 3.55s)
-    float p2Prog = (tSec - 1.75f) / 1.80f;
+    // Pass 2: warm molten champagne-gold reflection sweeping back M -> S (0.58s -> 1.24s)
+    float p2Prog = (tSec - 0.58f) / 0.66f;
     float p2Amp  = (p2Prog > 0.0f && p2Prog < 1.0f) ? (std::sin(p2Prog * 3.14159265f)) : 0.0f;
     float p2Pos  = 1.22f - 1.44f * EaseInOutCubic(p2Prog);
 
-    // Pass 3: crisp finishing silver-gold glint S -> M (3.15s -> 4.55s)
-    float p3Prog = (tSec - 3.15f) / 1.40f;
+    // Pass 3: crisp finishing silver-gold glint S -> M (0.95s -> 1.48s)
+    float p3Prog = (tSec - 0.95f) / 0.53f;
     float p3Amp  = (p3Prog > 0.0f && p3Prog < 1.0f) ? (std::sin(p3Prog * 3.14159265f)) : 0.0f;
     float p3Pos  = -0.20f + 1.40f * EaseInOutCubic(p3Prog);
 
@@ -859,6 +859,17 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int nCmdShow) {
 
     g_cmdShow = nCmdShow ? nCmdShow : SW_SHOW;
     bool skipSplash = (cmdLineStr.find(L"--no-splash") != std::wstring::npos);
+    if (!skipSplash) {
+        std::string cfgRaw;
+        if (stratum::pack::ReadUtf8File(wsRoot + L"\\stratum.settings.json", cfgRaw)) {
+            stratum::pack::JsonValue cj;
+            std::string cerr;
+            if (stratum::pack::ParseJson(cfgRaw, cj, cerr) && cj.isObject()) {
+                if (auto* fs = cj.get("fastStart"); fs && fs->asBool()) skipSplash = true;
+                if (auto* an = cj.get("animations"); an && an->asString() == "off") skipSplash = true;
+            }
+        }
+    }
     bool splashRunning = !skipSplash && StartFloatingDesktopSplash(hInst, wsRoot, screenW, screenH);
     if (!splashRunning) {
         g_mainRevealed = true;

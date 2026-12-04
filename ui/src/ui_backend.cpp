@@ -30,11 +30,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <queue>
 #include <random>
 #include <set>
 #include <sstream>
@@ -123,6 +126,10 @@ struct CachedProfileScan {
     std::vector<ModLayerInfo> mods;
     std::vector<DiscoveredConfigFile> configFiles;
     stratum::crash::VfsAttributionIndex vfsIndex;
+    // Pre-serialized immutable JSON slices so cached GET /api/layers responds in ~2 ms (0 allocations per mod)
+    std::string cachedStratumModJson;
+    std::string cachedStratumFileJson;
+    std::string cachedModsArrayJson;
 };
 
 struct TelemetryState {
@@ -157,8 +164,8 @@ struct TelemetryState {
     std::vector<int> chartPrimary;
     std::vector<int> chartSecondary;
 
-    // Cached layer scans per profileId
-    std::map<std::string, CachedProfileScan> scanCache;
+    // Zero-copy immutable cached layer scans per profileId (capped at 2 profiles to keep RAM tight)
+    std::map<std::string, std::shared_ptr<const CachedProfileScan>> scanCache;
 
     // mtime-validated pre-launch caches (avoids re-walking 4,000+ mod folders on every Launch click!)
     struct CachedPreflight {
@@ -1197,18 +1204,45 @@ bool FindExactProfileById(const std::wstring& wsRoot, const std::string& id, Pro
 
 bool FindProfileById(const std::wstring& wsRoot, const std::string& id, ProfileInfo& out) {
     auto all = DiscoverProfiles(wsRoot);
+    if (id.empty()) {
+        if (!all.empty()) { out = all.front(); return true; }
+        return false;
+    }
     for (const auto& p : all) {
         if (p.id == id) { out = p; return true; }
     }
-    if (!all.empty()) { out = all.front(); return true; }
+    // NEVER silently fall back to another profile when an explicit profileId was requested!
     return false;
 }
 
 struct ModRawFile {
-    std::string relLower;
     std::string relOrig;
     uint64_t size = 0;
 };
+
+struct PerModFilesSnapshot {
+    std::vector<ModRawFile> files;
+    std::vector<std::string> cats;
+    uint32_t f4seDlls = 0;
+    uint32_t plugins = 0;
+    uint64_t bytes = 0;
+};
+
+struct ModStatCacheState {
+    std::mutex mu;
+    std::string profileId; // Bounded to active profile so RAM never grows across profiles
+    std::unordered_map<std::wstring, std::shared_ptr<const PerModFilesSnapshot>> byDirLower;
+} g_modStatCache;
+
+static void FastLowerPathInPlace(const std::string& src, std::string& dst) {
+    dst.resize(src.size());
+    for (size_t i = 0; i < src.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(src[i]);
+        if (c == '/') dst[i] = '\\';
+        else if (c >= 'A' && c <= 'Z') dst[i] = static_cast<char>(c - 'A' + 'a');
+        else dst[i] = static_cast<char>(c);
+    }
+}
 
 void WalkModStats(const std::wstring& baseDir, const std::wstring& relPrefix,
                   std::vector<ModRawFile>& outFiles,
@@ -1220,6 +1254,7 @@ void WalkModStats(const std::wstring& baseDir, const std::wstring& relPrefix,
     HANDLE h = FindFirstFileExW(pat.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
     if (h == INVALID_HANDLE_VALUE) return;
 
+    std::string relLow;
     do {
         if (fd.cFileName[0] == L'.' &&
             (fd.cFileName[1] == L'\0' || (fd.cFileName[1] == L'.' && fd.cFileName[2] == L'\0'))) continue;
@@ -1229,7 +1264,7 @@ void WalkModStats(const std::wstring& baseDir, const std::wstring& relPrefix,
         } else {
             uint64_t sz = (static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
             std::string relOrig = WideToUtf8(childRel);
-            std::string relLow = WideToUtf8(ToLowerW(childRel));
+            FastLowerPathInPlace(relOrig, relLow);
             if (relLow == "meta.ini") continue;
 
             if (relLow.rfind("f4se\\", 0) == 0 || relLow.rfind("skse\\", 0) == 0 ||
@@ -1263,7 +1298,7 @@ void WalkModStats(const std::wstring& baseDir, const std::wstring& relPrefix,
                 outCats.insert("plugins");
                 if (!relLow.ends_with(".ba2") && !relLow.ends_with(".bsa")) ++outPlugins;
             }
-            outFiles.push_back(ModRawFile{ std::move(relLow), std::move(relOrig), sz });
+            outFiles.push_back(ModRawFile{ std::move(relOrig), sz });
         }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -1454,6 +1489,203 @@ bool PickFolderDialogWithTitleW(std::wstring& outPath, const wchar_t* title) {
 
 bool PickFolderDialogW(std::wstring& outPath) {
     return PickFolderDialogWithTitleW(outPath, L"STRATUM — Select Mod Folder for User Fork Layer");
+}
+
+bool PickExeFileDialogW(std::wstring& outPath, const wchar_t* title = L"STRATUM — Select Modding Tool (.exe)") {
+    HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool didInit = SUCCEEDED(hrInit);
+    bool ok = false;
+    IFileOpenDialog* pDlg = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pDlg))) && pDlg) {
+        DWORD opts = 0;
+        if (SUCCEEDED(pDlg->GetOptions(&opts))) {
+            pDlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+        }
+        static const COMDLG_FILTERSPEC kSpecs[] = {
+            { L"Executables (*.exe)", L"*.exe" },
+            { L"All Files (*.*)", L"*.*" }
+        };
+        pDlg->SetFileTypes(2, kSpecs);
+        pDlg->SetTitle((title && title[0]) ? title : L"STRATUM — Select Tool (.exe)");
+        if (SUCCEEDED(pDlg->Show(nullptr))) {
+            IShellItem* pItem = nullptr;
+            if (SUCCEEDED(pDlg->GetResult(&pItem)) && pItem) {
+                PWSTR psz = nullptr;
+                if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &psz)) && psz) {
+                    outPath = psz;
+                    CoTaskMemFree(psz);
+                    ok = true;
+                }
+                pItem->Release();
+            }
+        }
+        pDlg->Release();
+    }
+    if (didInit) CoUninitialize();
+    return ok;
+}
+
+struct VfsToolEntry {
+    std::string id;
+    std::string name;
+    std::string exePath;
+    std::string args;
+    std::string category;
+    bool autoDetected = false;
+};
+
+static std::vector<VfsToolEntry> LoadCustomVfsTools(const std::wstring& profileDir) {
+    std::vector<VfsToolEntry> out;
+    std::string raw;
+    if (!ReadUtf8File(profileDir + L"\\stratum_tools.json", raw)) return out;
+    JsonValue j; std::string err;
+    if (!ParseJson(raw, j, err) || !j.isArray()) return out;
+    for (const auto& it : j.asArray()) {
+        if (!it.isObject()) continue;
+        VfsToolEntry e;
+        if (auto* v = it.get("id"))       e.id       = v->asString();
+        if (auto* v = it.get("name"))     e.name     = v->asString();
+        if (auto* v = it.get("exePath"))  e.exePath  = v->asString();
+        if (auto* v = it.get("args"))     e.args     = v->asString();
+        if (auto* v = it.get("category")) e.category = v->asString();
+        e.autoDetected = false;
+        if (!e.id.empty() && !e.exePath.empty()) out.push_back(std::move(e));
+    }
+    return out;
+}
+
+static bool SaveCustomVfsTools(const std::wstring& profileDir, const std::vector<VfsToolEntry>& tools) {
+    JsonValue::Array arr;
+    for (const auto& t : tools) {
+        if (t.autoDetected) continue;
+        JsonValue::Object o;
+        o["id"]       = t.id;
+        o["name"]     = t.name;
+        o["exePath"]  = t.exePath;
+        o["args"]     = t.args;
+        o["category"] = t.category;
+        arr.push_back(std::move(o));
+    }
+    return WriteUtf8File(profileDir + L"\\stratum_tools.json", SerializeJson(arr, 2));
+}
+
+static std::vector<VfsToolEntry> DiscoverProfileVfsTools(const ProfileInfo& pi,
+                                                         const std::shared_ptr<const CachedProfileScan>& scanPtr) {
+    std::vector<VfsToolEntry> out = LoadCustomVfsTools(pi.profileDir);
+    std::set<std::wstring> seenExeLow;
+    for (const auto& t : out) seenExeLow.insert(ToLowerW(Utf8ToWide(t.exePath)));
+
+    struct KnownTool {
+        const wchar_t* exeLow;
+        const char* displayName;
+        const char* category;
+        const char* defaultArgs;
+    };
+    static const KnownTool kKnown[] = {
+        { L"fo4edit.exe",                            "FO4Edit",                 "xEdit",     "" },
+        { L"fo4edit64.exe",                          "FO4Edit (64-bit)",        "xEdit",     "" },
+        { L"sseedit.exe",                            "SSEEdit",                 "xEdit",     "" },
+        { L"sseedit64.exe",                          "SSEEdit (64-bit)",        "xEdit",     "" },
+        { L"xtesedit64.exe",                         "xTESEdit (64-bit)",       "xEdit",     "" },
+        { L"xedit64.exe",                            "xEdit (64-bit)",          "xEdit",     "" },
+        { L"sf1edit64.exe",                          "SF1Edit (64-bit)",        "xEdit",     "" },
+        { L"fnvedit.exe",                            "FNVEdit",                 "xEdit",     "" },
+        { L"bodyslide x64.exe",                      "BodySlide x64",           "BodySlide", "" },
+        { L"bodyslide.exe",                          "BodySlide",               "BodySlide", "" },
+        { L"outfitstudio x64.exe",                   "Outfit Studio x64",       "BodySlide", "" },
+        { L"pandora behaviour engine+.exe",          "Pandora Behaviour Engine+","Animation","" },
+        { L"nemesis unlimited behavior engine.exe",  "Nemesis Behavior Engine", "Animation", "" },
+        { L"dyndolodx64.exe",                        "DynDOLOD x64",            "LOD",       "" },
+        { L"texgenx64.exe",                          "TexGen x64",              "LOD",       "" },
+        { L"xlodgenx64.exe",                         "xLODGen x64",             "LOD",       "" },
+        { L"sselodgenx64.exe",                       "SSELODGen x64",           "LOD",       "" },
+        { L"synthesis.exe",                          "Synthesis Patcher",       "Patcher",   "" },
+        { L"creationkit.exe",                        "Creation Kit",            "Official",  "" },
+        { L"wrye bash.exe",                          "Wrye Bash",               "Utility",   "" },
+        { L"bethini.exe",                            "BethINI",                 "Config",    "" }
+    };
+
+    auto matchKnown = [&](const std::wstring& fileNameLow) -> const KnownTool* {
+        for (const auto& k : kKnown) {
+            if (fileNameLow == k.exeLow) return &k;
+        }
+        return nullptr;
+    };
+
+    auto tryAdd = [&](const std::wstring& fullPath, const KnownTool& kt) {
+        std::wstring low = ToLowerW(fullPath);
+        if (!seenExeLow.insert(low).second) return;
+        DWORD attr = GetFileAttributesW(ToLongPathW(fullPath).c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY) != 0) return;
+        VfsToolEntry te;
+        te.id           = "auto_" + Sha256Bytes(reinterpret_cast<const uint8_t*>(WideToUtf8(low).data()), WideToUtf8(low).size()).substr(0, 12);
+        te.name         = kt.displayName;
+        te.exePath      = WideToUtf8(fullPath);
+        te.args         = kt.defaultArgs;
+        te.category     = kt.category;
+        te.autoDetected = true;
+        out.push_back(std::move(te));
+    };
+
+    // 1. Shallow scan (depth <= 2) of gameDir and profileDir\tools
+    std::function<void(const std::wstring&, int)> scanRoot = [&](const std::wstring& dir, int depth) {
+        if (dir.empty() || depth > 2) return;
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileExW(ToLongPathW(dir + L"\\*").c_str(), FindExInfoBasic, &fd,
+                                    FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+        if (h == INVALID_HANDLE_VALUE) return;
+        do {
+            if (fd.cFileName[0] == L'.' &&
+                (fd.cFileName[1] == L'\0' || (fd.cFileName[1] == L'.' && fd.cFileName[2] == L'\0'))) continue;
+            std::wstring full = dir + L"\\" + fd.cFileName;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (depth < 2) {
+                    std::wstring dnLow = ToLowerW(fd.cFileName);
+                    if (dnLow != L"data" && dnLow != L"saves" && dnLow != L"mods" && dnLow != L"textures" && dnLow != L"meshes") {
+                        scanRoot(full, depth + 1);
+                    }
+                }
+            } else {
+                std::wstring fnLow = ToLowerW(fd.cFileName);
+                if (fnLow.ends_with(L".exe")) {
+                    if (const auto* kt = matchKnown(fnLow)) tryAdd(full, *kt);
+                }
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    };
+    scanRoot(pi.gameDir, 0);
+    if (!pi.dataDir.empty() && ToLowerW(pi.dataDir).ends_with(L"\\data")) {
+        std::wstring parentGame = ParentDirW(pi.dataDir);
+        if (!parentGame.empty() && _wcsicmp(parentGame.c_str(), pi.gameDir.c_str()) != 0) {
+            scanRoot(parentGame, 0);
+        }
+    }
+    scanRoot(pi.profileDir + L"\\tools", 0);
+
+    // 2. Zero-extra-disk-I/O discovery inside mounted VFS mod layers (BodySlide, Pandora, Nemesis inside Data\CalienteTools etc.)
+    if (scanPtr) {
+        for (const auto& ent : scanPtr->vfsIndex.entries) {
+            if (ent.modMetaIdx >= scanPtr->vfsIndex.mods.size()) continue;
+            const std::string& r = ent.relOrig;
+            if (r.size() < 5) continue;
+            char c0 = static_cast<char>(r[r.size() - 4]);
+            char c1 = static_cast<char>(r[r.size() - 3]);
+            char c2 = static_cast<char>(r[r.size() - 2]);
+            char c3 = static_cast<char>(r[r.size() - 1]);
+            if (c0 != '.' || (c1 != 'e' && c1 != 'E') || (c2 != 'x' && c2 != 'X') || (c3 != 'e' && c3 != 'E')) continue;
+            size_t sl = r.find_last_of("\\/");
+            std::string baseA = (sl == std::string::npos) ? r : r.substr(sl + 1);
+            std::wstring baseLow = ToLowerW(Utf8ToWide(baseA));
+            if (const auto* kt = matchKnown(baseLow)) {
+                const auto& mod = scanPtr->vfsIndex.mods[ent.modMetaIdx];
+                if (!mod.rootDir.empty()) {
+                    tryAdd(mod.rootDir + L"\\" + Utf8ToWide(r), *kt);
+                }
+            }
+        }
+    }
+    return out;
 }
 
 uint64_t GetPathFreeDiskBytesW(const std::wstring& path) {
@@ -1664,70 +1896,121 @@ std::wstring SanitizeFolderNameW(const std::string& rawUtf8) {
     return out.empty() ? L"Custom_Fork_Mod" : out;
 }
 
-CachedProfileScan ScanProfileLayersAndConflicts(const ProfileInfo& pi) {
+std::shared_ptr<const CachedProfileScan> ScanProfileLayersAndConflicts(const ProfileInfo& pi, bool allowRamModCache = false) {
     auto t0 = std::chrono::steady_clock::now();
-    CachedProfileScan scan;
+    auto scanPtr = std::make_shared<CachedProfileScan>();
+    auto& scan = *scanPtr;
     scan.profileId = pi.id;
 
     auto rawLayers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
     size_t n = rawLayers.size();
     scan.mods.resize(n);
 
-    struct PerModTemp {
-        std::vector<ModRawFile> files;
-        std::set<std::string> cats;
-        uint32_t f4seDlls = 0;
-        uint32_t plugins = 0;
-        uint64_t bytes = 0;
-    };
-    std::vector<PerModTemp> temps(n);
+    std::vector<std::shared_ptr<const PerModFilesSnapshot>> snaps(n);
+    std::vector<size_t> missingIdxs;
+    missingIdxs.reserve(n);
 
-    // Parallel scan across worker threads (honors user packThreads setting if set)
-    unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-    int cfgThreads = 0;
-    {
-        std::lock_guard<std::mutex> lk(g_settingsMu);
-        cfgThreads = g_settings.packThreads;
-    }
-    unsigned nThreads = (cfgThreads > 0)
-        ? std::max(1u, std::min<unsigned>(static_cast<unsigned>(cfgThreads), 16u))
-        : std::max(1u, std::min<unsigned>(8u, hw));
-    std::atomic<size_t> nextIdx{0};
-    std::vector<std::thread> workers;
-    for (unsigned t = 0; t < nThreads; ++t) {
-        workers.emplace_back([&]() {
-            while (true) {
-                size_t i = nextIdx.fetch_add(1, std::memory_order_relaxed);
-                if (i >= n) break;
-                auto& tmp = temps[i];
-                WalkModStats(rawLayers[i].path, L"", tmp.files, tmp.cats, tmp.f4seDlls, tmp.plugins);
-                for (const auto& f : tmp.files) tmp.bytes += f.size;
+    if (allowRamModCache) {
+        std::lock_guard<std::mutex> lk(g_modStatCache.mu);
+        if (g_modStatCache.profileId == pi.id && !g_modStatCache.byDirLower.empty()) {
+            for (size_t i = 0; i < n; ++i) {
+                auto it = g_modStatCache.byDirLower.find(ToLowerW(rawLayers[i].path));
+                if (it != g_modStatCache.byDirLower.end() && it->second) {
+                    snaps[i] = it->second;
+                } else {
+                    missingIdxs.push_back(i);
+                }
             }
-        });
+        } else {
+            for (size_t i = 0; i < n; ++i) missingIdxs.push_back(i);
+        }
+    } else {
+        for (size_t i = 0; i < n; ++i) missingIdxs.push_back(i);
     }
-    for (auto& w : workers) w.join();
+
+    if (!missingIdxs.empty()) {
+        // Parallel scan across worker threads for uncached mod folders (honors user packThreads setting if set)
+        unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+        int cfgThreads = 0;
+        {
+            std::lock_guard<std::mutex> lk(g_settingsMu);
+            cfgThreads = g_settings.packThreads;
+        }
+        unsigned nThreads = (cfgThreads > 0)
+            ? std::max(1u, std::min<unsigned>(static_cast<unsigned>(cfgThreads), 16u))
+            : std::max(1u, std::min<unsigned>(8u, hw));
+        nThreads = std::min<unsigned>(nThreads, static_cast<unsigned>(missingIdxs.size()));
+        std::atomic<size_t> nextPos{0};
+        std::vector<std::thread> workers;
+        workers.reserve(nThreads);
+        for (unsigned t = 0; t < nThreads; ++t) {
+            workers.emplace_back([&]() {
+                while (true) {
+                    size_t pos = nextPos.fetch_add(1, std::memory_order_relaxed);
+                    if (pos >= missingIdxs.size()) break;
+                    size_t i = missingIdxs[pos];
+                    auto snap = std::make_shared<PerModFilesSnapshot>();
+                    std::set<std::string> cats;
+                    WalkModStats(rawLayers[i].path, L"", snap->files, cats, snap->f4seDlls, snap->plugins);
+                    snap->cats.assign(cats.begin(), cats.end());
+                    for (const auto& f : snap->files) snap->bytes += f.size;
+                    snaps[i] = std::move(snap);
+                }
+            });
+        }
+        for (auto& w : workers) w.join();
+
+        // Update bounded per-mod RAM cache for instant toggle/move conflict recomputation
+        std::lock_guard<std::mutex> lk(g_modStatCache.mu);
+        if (!allowRamModCache || g_modStatCache.profileId != pi.id) {
+            g_modStatCache.byDirLower.clear();
+            g_modStatCache.profileId = pi.id;
+            g_modStatCache.byDirLower.reserve(n);
+            for (size_t i = 0; i < n; ++i) {
+                if (snaps[i]) g_modStatCache.byDirLower[ToLowerW(rawLayers[i].path)] = snaps[i];
+            }
+        } else {
+            for (size_t idx : missingIdxs) {
+                if (snaps[idx]) g_modStatCache.byDirLower[ToLowerW(rawLayers[idx].path)] = snaps[idx];
+            }
+        }
+    }
+
+    // Estimate total files for exact reservation (avoids repeated rehashes)
+    size_t estFiles = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (rawLayers[i].enabled && snaps[i]) estFiles += snaps[i]->files.size();
+    }
 
     // Compute exact real file conflicts in strict priority order (index 0 = highest priority)
     // ownerMap[relLower] = winning mod index
     std::unordered_map<std::string, size_t> ownerMap;
-    ownerMap.reserve(65536);
+    ownerMap.reserve(std::max<size_t>(4096, estFiles));
+    scan.vfsIndex.ReserveEntries(estFiles);
+
+    std::string relLow;
+    relLow.reserve(256);
 
     for (size_t i = 0; i < n; ++i) {
         auto& m = scan.mods[i];
+        const auto& snap = *snaps[i];
         m.index      = i;
         m.priority   = static_cast<int>(i + 1);
         m.name       = BaseNameUtf8(rawLayers[i].path);
         m.fullPath   = rawLayers[i].path;
         m.enabled    = rawLayers[i].enabled;
         m.isFork     = rawLayers[i].isFork;
-        m.fileCount  = static_cast<uint32_t>(temps[i].files.size());
-        m.totalBytes = temps[i].bytes;
-        if (temps[i].cats.empty()) temps[i].cats.insert("base");
+        m.fileCount  = static_cast<uint32_t>(snap.files.size());
+        m.totalBytes = snap.bytes;
         if (m.isFork) {
             m.strata.push_back("fork");
             ++scan.forkModCount;
         }
-        for (const auto& c : temps[i].cats) m.strata.push_back(c);
+        if (snap.cats.empty()) {
+            m.strata.push_back("base");
+        } else {
+            for (const auto& c : snap.cats) m.strata.push_back(c);
+        }
 
         if (!m.enabled) continue;
         ++scan.activeMods;
@@ -1738,41 +2021,48 @@ CachedProfileScan ScanProfileLayersAndConflicts(const ProfileInfo& pi) {
         }
         scan.totalFiles += m.fileCount;
         scan.totalBytes += m.totalBytes;
-        scan.f4seDllCount += temps[i].f4seDlls;
-        scan.pluginCount  += temps[i].plugins;
+        scan.f4seDllCount += snap.f4seDlls;
+        scan.pluginCount  += snap.plugins;
 
-        for (const auto& c : temps[i].cats) scan.stratumModCounts[c]++;
+        if (snap.cats.empty()) {
+            scan.stratumModCounts["base"]++;
+        } else {
+            for (const auto& c : snap.cats) scan.stratumModCounts[c]++;
+        }
 
-        for (const auto& f : temps[i].files) {
-            auto it = ownerMap.find(f.relLower);
+        uint32_t modMetaIdx = scan.vfsIndex.RegisterMod(
+            static_cast<int>(m.index), m.priority, m.name, m.isFork, m.fullPath);
+
+        for (const auto& f : snap.files) {
+            FastLowerPathInPlace(f.relOrig, relLow);
+            auto it = ownerMap.find(relLow);
             if (it == ownerMap.end()) {
-                ownerMap.emplace(f.relLower, i);
-                std::wstring fullSrc = m.fullPath + L"\\" + Utf8ToWide(f.relOrig);
-                scan.vfsIndex.AddFile(static_cast<int>(m.index), m.priority, m.name, m.isFork,
-                                      f.relOrig, fullSrc);
+                ownerMap.emplace(relLow, i);
+                scan.vfsIndex.AddFileCompact(modMetaIdx, f.relOrig);
                 if (f.size <= 512 * 1024 &&
-                    f.relLower.rfind("fomod\\", 0) != 0 &&
-                    (f.relLower.ends_with(".ini") || f.relLower.ends_with(".toml") || f.relLower.ends_with(".json"))) {
+                    relLow.rfind("fomod\\", 0) != 0 &&
+                    (relLow.ends_with(".ini") || relLow.ends_with(".toml") || relLow.ends_with(".json"))) {
+                    std::wstring fullSrc = m.fullPath + L"\\" + Utf8ToWide(f.relOrig);
                     scan.configFiles.push_back(DiscoveredConfigFile{
-                        f.relOrig, f.relLower,
-                        stratum::config::DetectConfigFormat(f.relLower),
-                        m.name, m.isFork, f.size, fullSrc
+                        f.relOrig, relLow,
+                        stratum::config::DetectConfigFormat(relLow),
+                        m.name, m.isFork, f.size, std::move(fullSrc)
                     });
                 }
-                if (f.relLower.rfind("f4se\\", 0) == 0 || f.relLower.rfind("skse\\", 0) == 0 ||
-                    f.relLower.rfind("sfse\\", 0) == 0 || f.relLower.rfind("red4ext\\", 0) == 0 ||
-                    f.relLower.rfind("bin\\x64\\plugins\\", 0) == 0 ||
-                    f.relLower.find("\\bin\\win64_shipping_client\\") != std::string::npos ||
-                    f.relLower.rfind("bin\\win64_shipping_client\\", 0) == 0) scan.stratumFileCounts["f4se"]++;
-                else if (f.relLower.rfind("textures\\", 0) == 0 || f.relLower.ends_with(".dds")) scan.stratumFileCounts["textures"]++;
-                else if (f.relLower.rfind("meshes\\", 0) == 0 || f.relLower.rfind("materials\\", 0) == 0) scan.stratumFileCounts["meshes"]++;
-                else if (f.relLower.rfind("scripts\\", 0) == 0 || f.relLower.rfind("interface\\", 0) == 0 ||
-                         f.relLower.rfind("r6\\scripts\\", 0) == 0 || f.relLower.rfind("r6\\tweaks\\", 0) == 0 ||
-                         f.relLower.find("\\moduledata\\") != std::string::npos) scan.stratumFileCounts["scripts"]++;
-                else if (f.relLower.ends_with(".esp") || f.relLower.ends_with(".esl") || f.relLower.ends_with(".esm") ||
-                         f.relLower.ends_with(".ba2") || f.relLower.ends_with(".bsa") ||
-                         f.relLower.ends_with(".archive") || f.relLower.ends_with(".pak") ||
-                         f.relLower.ends_with("\\submodule.xml") || f.relLower == "submodule.xml") scan.stratumFileCounts["plugins"]++;
+                if (relLow.rfind("f4se\\", 0) == 0 || relLow.rfind("skse\\", 0) == 0 ||
+                    relLow.rfind("sfse\\", 0) == 0 || relLow.rfind("red4ext\\", 0) == 0 ||
+                    relLow.rfind("bin\\x64\\plugins\\", 0) == 0 ||
+                    relLow.find("\\bin\\win64_shipping_client\\") != std::string::npos ||
+                    relLow.rfind("bin\\win64_shipping_client\\", 0) == 0) scan.stratumFileCounts["f4se"]++;
+                else if (relLow.rfind("textures\\", 0) == 0 || relLow.ends_with(".dds")) scan.stratumFileCounts["textures"]++;
+                else if (relLow.rfind("meshes\\", 0) == 0 || relLow.rfind("materials\\", 0) == 0) scan.stratumFileCounts["meshes"]++;
+                else if (relLow.rfind("scripts\\", 0) == 0 || relLow.rfind("interface\\", 0) == 0 ||
+                         relLow.rfind("r6\\scripts\\", 0) == 0 || relLow.rfind("r6\\tweaks\\", 0) == 0 ||
+                         relLow.find("\\moduledata\\") != std::string::npos) scan.stratumFileCounts["scripts"]++;
+                else if (relLow.ends_with(".esp") || relLow.ends_with(".esl") || relLow.ends_with(".esm") ||
+                         relLow.ends_with(".ba2") || relLow.ends_with(".bsa") ||
+                         relLow.ends_with(".archive") || relLow.ends_with(".pak") ||
+                         relLow.ends_with("\\submodule.xml") || relLow == "submodule.xml") scan.stratumFileCounts["plugins"]++;
                 else scan.stratumFileCounts["base"]++;
             } else {
                 // Conflict! Higher-priority mod `winIdx` overrides lower-priority mod `i`!
@@ -1825,9 +2115,10 @@ CachedProfileScan ScanProfileLayersAndConflicts(const ProfileInfo& pi) {
         // 2. All enabled layer top-level plugins
         for (size_t i = 0; i < n; ++i) {
             if (!scan.mods[i].enabled) continue;
-            for (const auto& f : temps[i].files) {
-                if (f.relLower.find('\\') == std::string::npos && IsBethesdaPluginExt(f.relLower)) {
-                    availPlugins.insert(f.relLower);
+            for (const auto& f : snaps[i]->files) {
+                FastLowerPathInPlace(f.relOrig, relLow);
+                if (relLow.find('\\') == std::string::npos && IsBethesdaPluginExt(relLow)) {
+                    availPlugins.insert(relLow);
                 }
             }
         }
@@ -1836,8 +2127,9 @@ CachedProfileScan ScanProfileLayersAndConflicts(const ProfileInfo& pi) {
             auto& m = scan.mods[i];
             if (!m.enabled || !m.isFork) continue;
             std::set<std::string> seenMissing;
-            for (const auto& f : temps[i].files) {
-                if (f.relLower.find('\\') != std::string::npos || !IsBethesdaPluginExt(f.relLower)) continue;
+            for (const auto& f : snaps[i]->files) {
+                FastLowerPathInPlace(f.relOrig, relLow);
+                if (relLow.find('\\') != std::string::npos || !IsBethesdaPluginExt(relLow)) continue;
                 std::vector<std::string> masters;
                 if (ExtractTes4Masters(m.fullPath + L"\\" + Utf8ToWide(f.relOrig), masters)) {
                     for (const auto& mast : masters) {
@@ -1858,11 +2150,119 @@ CachedProfileScan ScanProfileLayersAndConflicts(const ProfileInfo& pi) {
 
     scan.uniqueFiles = ownerMap.size();
     scan.scanMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    return scan;
+
+    // Pre-serialize immutable JSON slices once so cached GET /api/layers serves 4,000+ mods in ~2 ms
+    {
+        JsonValue::Object sModCnt, sFileCnt;
+        for (const auto& kv : scan.stratumModCounts)  sModCnt[kv.first]  = static_cast<uint64_t>(kv.second);
+        for (const auto& kv : scan.stratumFileCounts) sFileCnt[kv.first] = static_cast<uint64_t>(kv.second);
+        auto trimEndNl = [](std::string s) {
+            while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+            return s;
+        };
+        scan.cachedStratumModJson  = trimEndNl(SerializeJson(sModCnt, 0));
+        scan.cachedStratumFileJson = trimEndNl(SerializeJson(sFileCnt, 0));
+
+        JsonValue::Array modsArr;
+        modsArr.reserve(scan.mods.size());
+        for (const auto& m : scan.mods) {
+            JsonValue::Object mo;
+            mo["index"]             = static_cast<uint64_t>(m.index);
+            mo["priority"]          = m.priority;
+            mo["name"]              = m.name;
+            mo["enabled"]           = m.enabled;
+            mo["isFork"]            = m.isFork;
+            mo["fileCount"]         = static_cast<uint64_t>(m.fileCount);
+            mo["totalBytes"]        = m.totalBytes;
+            mo["winCount"]          = static_cast<uint64_t>(m.winCount);
+            mo["loseCount"]         = static_cast<uint64_t>(m.loseCount);
+            mo["forkOverridesBase"] = static_cast<uint64_t>(m.forkOverridesBase);
+            mo["isRedundant"]       = m.isRedundant;
+            JsonValue::Array sa;
+            for (const auto& st : m.strata) sa.push_back(st);
+            mo["strata"] = std::move(sa);
+            JsonValue::Array mma;
+            for (const auto& mm : m.missingMasters) mma.push_back(mm);
+            mo["missingMasters"] = std::move(mma);
+            modsArr.push_back(std::move(mo));
+        }
+        scan.cachedModsArrayJson = trimEndNl(SerializeJson(modsArr, 0));
+    }
+
+    return scanPtr;
+}
+
+bool IsStratumRunProcessAlive(DWORD& outPid) {
+    outPid = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (_wcsicmp(pe.szExeFile, L"StratumRun.exe") == 0) {
+                outPid = pe.th32ProcessID;
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return outPid != 0;
 }
 
 bool PollRunningGameProcess(DWORD& outPid, uint64_t& outRamMB, std::string& outExe) {
     outPid = 0; outRamMB = 0; outExe.clear();
+    static std::mutex s_pollMu;
+    static DWORD s_cachedPid = 0;
+    static std::string s_cachedExe;
+    static std::chrono::steady_clock::time_point s_lastFullScan{};
+
+    // O(1) zero-snapshot fast-path when a game PID is already tracked (0% CPU overhead during gameplay!)
+    {
+        DWORD candPid = 0;
+        std::string candExe;
+        {
+            std::lock_guard<std::mutex> lk(s_pollMu);
+            candPid = s_cachedPid;
+            candExe = s_cachedExe;
+        }
+        if (candPid != 0) {
+            HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, candPid);
+            if (hp) {
+                bool alive = (WaitForSingleObject(hp, 0) == WAIT_TIMEOUT);
+                if (alive) {
+                    outPid = candPid;
+                    outExe = candExe;
+                    PROCESS_MEMORY_COUNTERS pmc{};
+                    if (GetProcessMemoryInfo(hp, &pmc, sizeof(pmc))) {
+                        outRamMB = pmc.WorkingSetSize / (1024 * 1024);
+                    }
+                    CloseHandle(hp);
+                    return true;
+                }
+                CloseHandle(hp);
+            }
+            std::lock_guard<std::mutex> lk(s_pollMu);
+            if (s_cachedPid == candPid) { s_cachedPid = 0; s_cachedExe.clear(); }
+        }
+    }
+
+    // Throttle expensive full CreateToolhelp32Snapshot scan when idle (launchActive scans immediately!)
+    bool launchAct = false;
+    {
+        std::lock_guard<std::mutex> lk(g_tel.mu);
+        launchAct = g_tel.launchActive;
+    }
+    auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lk(s_pollMu);
+        if (!launchAct && s_lastFullScan.time_since_epoch().count() != 0 &&
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - s_lastFullScan).count() < 4000) {
+            return false;
+        }
+        s_lastFullScan = now;
+    }
+
     static const wchar_t* kGameExes[] = {
         L"Fallout4.exe", L"SkyrimSE.exe", L"Cyberpunk2077.exe",
         L"bg3_dx11.exe", L"bg3.exe", L"Starfield.exe",
@@ -1884,7 +2284,7 @@ bool PollRunningGameProcess(DWORD& outPid, uint64_t& outRamMB, std::string& outE
             if (match) {
                 outPid = pe.th32ProcessID;
                 outExe = WideToUtf8(pe.szExeFile);
-                HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, outPid);
+                HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, outPid);
                 if (hp) {
                     PROCESS_MEMORY_COUNTERS pmc{};
                     if (GetProcessMemoryInfo(hp, &pmc, sizeof(pmc))) {
@@ -1892,6 +2292,9 @@ bool PollRunningGameProcess(DWORD& outPid, uint64_t& outRamMB, std::string& outE
                     }
                     CloseHandle(hp);
                 }
+                std::lock_guard<std::mutex> lk(s_pollMu);
+                s_cachedPid = outPid;
+                s_cachedExe = outExe;
                 break;
             }
         } while (Process32NextW(snap, &pe));
@@ -2482,6 +2885,19 @@ void SendHttpResponse(SOCKET s, int code, const std::string& contentType, const 
         << "Cache-Control: no-store\r\n"
         << "Connection: close\r\n\r\n";
     std::string h = hdr.str();
+    if (body.size() <= 65536) {
+        std::string combined;
+        combined.reserve(h.size() + body.size());
+        combined.append(h);
+        combined.append(body);
+        size_t off = 0;
+        while (off < combined.size()) {
+            int sent = send(s, combined.data() + off, static_cast<int>(combined.size() - off), 0);
+            if (sent <= 0) break;
+            off += static_cast<size_t>(sent);
+        }
+        return;
+    }
     send(s, h.data(), static_cast<int>(h.size()), 0);
     size_t off = 0;
     while (off < body.size()) {
@@ -2662,23 +3078,48 @@ std::string ToLowerAsciiStr(std::string s) {
     return s;
 }
 
-CachedProfileScan GetOrScanProfile(const ProfileInfo& pi, bool forceRescan = false) {
-    CachedProfileScan scan;
-    bool need = forceRescan;
+void StoreScanCache(const std::string& profileId, const std::shared_ptr<const CachedProfileScan>& scan) {
+    std::lock_guard<std::mutex> lk(g_tel.mu);
+    // Keep at most 2 cached profiles in RAM so switching across giant modlists never balloons memory
+    if (g_tel.scanCache.size() >= 2 && g_tel.scanCache.find(profileId) == g_tel.scanCache.end()) {
+        for (auto it = g_tel.scanCache.begin(); it != g_tel.scanCache.end(); ) {
+            if (it->first != g_tel.activeProfileId && it->first != profileId) {
+                it = g_tel.scanCache.erase(it);
+                break;
+            } else {
+                ++it;
+            }
+        }
+        if (g_tel.scanCache.size() >= 2) g_tel.scanCache.clear();
+    }
+    g_tel.scanCache[profileId] = scan;
+}
+
+void InvalidateProfileScan(const std::string& profileId, bool clearDiskFileCache = true) {
     {
         std::lock_guard<std::mutex> lk(g_tel.mu);
-        auto it = g_tel.scanCache.find(pi.id);
-        if (!forceRescan && it != g_tel.scanCache.end()) {
-            scan = it->second;
-        } else {
-            need = true;
+        if (profileId.empty()) g_tel.scanCache.clear();
+        else g_tel.scanCache.erase(profileId);
+    }
+    if (clearDiskFileCache) {
+        std::lock_guard<std::mutex> lk(g_modStatCache.mu);
+        if (profileId.empty() || g_modStatCache.profileId == profileId) {
+            g_modStatCache.byDirLower.clear();
+            g_modStatCache.profileId.clear();
         }
     }
-    if (need) {
-        scan = ScanProfileLayersAndConflicts(pi);
+}
+
+std::shared_ptr<const CachedProfileScan> GetOrScanProfile(const ProfileInfo& pi, bool forceRescan = false, bool allowRamModCache = true) {
+    if (!forceRescan) {
         std::lock_guard<std::mutex> lk(g_tel.mu);
-        g_tel.scanCache[pi.id] = scan;
+        auto it = g_tel.scanCache.find(pi.id);
+        if (it != g_tel.scanCache.end() && it->second) {
+            return it->second;
+        }
     }
+    auto scan = ScanProfileLayersAndConflicts(pi, !forceRescan && allowRamModCache);
+    StoreScanCache(pi.id, scan);
     return scan;
 }
 
@@ -2848,6 +3289,8 @@ void StratumBackend::AcceptLoop() {
 
 void StratumBackend::HandleClient(uintptr_t clientSock) {
     SOCKET s = static_cast<SOCKET>(clientSock);
+    int noDelay = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
     DWORD timeoutMs = 15000;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
 
@@ -3659,10 +4102,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                     delRec(profFolder);
                 }
 
-                {
-                    std::lock_guard<std::mutex> lk(g_tel.mu);
-                    g_tel.scanCache.erase(pid);
-                }
+                InvalidateProfileScan(pid, /*clearDiskFileCache=*/true);
 
                 {
                     std::lock_guard<std::mutex> lk(g_purgeJob.mu);
@@ -3725,10 +4165,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             delRec(profFolder);
         }
 
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pid);
-        }
+        InvalidateProfileScan(pid, /*clearDiskFileCache=*/true);
 
         JsonValue::Object resp;
         resp["ok"]          = removedFile;
@@ -3751,29 +4188,14 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             return;
         }
 
-        CachedProfileScan scan;
-        bool needScan = forceRescan;
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.activeProfileId = pi.id;
-            auto it = g_tel.scanCache.find(pi.id);
-            if (!forceRescan && it != g_tel.scanCache.end()) {
-                scan = it->second;
-            } else {
-                needScan = true;
-            }
-        }
-        if (needScan) {
-            scan = ScanProfileLayersAndConflicts(pi);
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache[pi.id] = scan;
-            g_tel.lastIndexMs = scan.scanMs;
-            g_tel.lastIndexedFiles = scan.totalFiles;
-        }
-
+        auto scanPtr = GetOrScanProfile(pi, forceRescan, /*allowRamModCache=*/true);
+        const auto& scan = *scanPtr;
         bool curCleanMode = false;
         {
             std::lock_guard<std::mutex> lk(g_tel.mu);
+            g_tel.activeProfileId = pi.id;
+            g_tel.lastIndexMs = scan.scanMs;
+            g_tel.lastIndexedFiles = scan.totalFiles;
             curCleanMode = g_tel.cleanTestMode;
         }
 
@@ -3824,38 +4246,22 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["f4seDllCount"]        = static_cast<uint64_t>(scan.f4seDllCount);
         resp["pluginCount"]         = static_cast<uint64_t>(scan.pluginCount);
 
-        JsonValue::Object sModCnt, sFileCnt;
-        for (const auto& kv : scan.stratumModCounts)  sModCnt[kv.first]  = static_cast<uint64_t>(kv.second);
-        for (const auto& kv : scan.stratumFileCounts) sFileCnt[kv.first] = static_cast<uint64_t>(kv.second);
-        resp["stratumModCounts"]  = std::move(sModCnt);
-        resp["stratumFileCounts"] = std::move(sFileCnt);
+        std::string headJson = SerializeJson(resp, 0);
+        while (!headJson.empty() && (headJson.back() == '\n' || headJson.back() == '\r' || headJson.back() == ' ')) headJson.pop_back();
+        if (!headJson.empty() && headJson.back() == '}') headJson.pop_back();
+        std::string fullJson;
+        fullJson.reserve(headJson.size() + scan.cachedStratumModJson.size() +
+                         scan.cachedStratumFileJson.size() + scan.cachedModsArrayJson.size() + 80);
+        fullJson.append(headJson);
+        fullJson.append(",\"stratumModCounts\":");
+        fullJson.append(scan.cachedStratumModJson.empty() ? "{}" : scan.cachedStratumModJson);
+        fullJson.append(",\"stratumFileCounts\":");
+        fullJson.append(scan.cachedStratumFileJson.empty() ? "{}" : scan.cachedStratumFileJson);
+        fullJson.append(",\"mods\":");
+        fullJson.append(scan.cachedModsArrayJson.empty() ? "[]" : scan.cachedModsArrayJson);
+        fullJson.push_back('}');
 
-        JsonValue::Array modsArr;
-        modsArr.reserve(scan.mods.size());
-        for (const auto& m : scan.mods) {
-            JsonValue::Object mo;
-            mo["index"]             = static_cast<uint64_t>(m.index);
-            mo["priority"]          = m.priority;
-            mo["name"]              = m.name;
-            mo["enabled"]           = m.enabled;
-            mo["isFork"]            = m.isFork;
-            mo["fileCount"]         = static_cast<uint64_t>(m.fileCount);
-            mo["totalBytes"]        = m.totalBytes;
-            mo["winCount"]          = static_cast<uint64_t>(m.winCount);
-            mo["loseCount"]         = static_cast<uint64_t>(m.loseCount);
-            mo["forkOverridesBase"] = static_cast<uint64_t>(m.forkOverridesBase);
-            mo["isRedundant"]       = m.isRedundant;
-            JsonValue::Array sa;
-            for (const auto& st : m.strata) sa.push_back(st);
-            mo["strata"] = std::move(sa);
-            JsonValue::Array mma;
-            for (const auto& mm : m.missingMasters) mma.push_back(mm);
-            mo["missingMasters"] = std::move(mma);
-            modsArr.push_back(std::move(mo));
-        }
-        resp["mods"] = std::move(modsArr);
-
-        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        SendHttpResponse(s, 200, "application/json", fullJson);
         closesocket(s);
         return;
     }
@@ -3866,10 +4272,14 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         size_t modIdx = static_cast<size_t>(std::strtoull(query["index"].c_str(), nullptr, 10));
         JsonValue::Object resp;
         JsonValue::Array arr, mma;
-        std::lock_guard<std::mutex> lk(g_tel.mu);
-        auto it = g_tel.scanCache.find(pid);
-        if (it != g_tel.scanCache.end() && modIdx < it->second.mods.size()) {
-            const auto& m = it->second.mods[modIdx];
+        std::shared_ptr<const CachedProfileScan> scanPtr;
+        {
+            std::lock_guard<std::mutex> lk(g_tel.mu);
+            auto it = g_tel.scanCache.find(pid);
+            if (it != g_tel.scanCache.end()) scanPtr = it->second;
+        }
+        if (scanPtr && modIdx < scanPtr->mods.size()) {
+            const auto& m = scanPtr->mods[modIdx];
             resp["modName"]   = m.name;
             resp["isFork"]    = m.isFork;
             resp["winCount"]  = static_cast<uint64_t>(m.winCount);
@@ -3898,15 +4308,12 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
         size_t idx = jb.get("index") ? static_cast<size_t>(jb.get("index")->asUint64()) : 999999;
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
         auto layers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
         if (idx >= layers.size()) { SendHttpResponse(s, 400, "application/json", "{\"error\":\"index\"}"); closesocket(s); return; }
         layers[idx].enabled = !layers[idx].enabled;
         bool ok = RewriteDataRootLayers(pi.profilePath, layers, pi.dataDir);
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/false);
         SendHttpResponse(s, 200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
         closesocket(s);
         return;
@@ -3920,7 +4327,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         size_t fromIdx = jb.get("from") ? static_cast<size_t>(jb.get("from")->asUint64()) : 999999;
         size_t toIdx   = jb.get("to")   ? static_cast<size_t>(jb.get("to")->asUint64())   : 999999;
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
         auto layers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
         if (fromIdx >= layers.size() || toIdx >= layers.size()) { SendHttpResponse(s, 400, "application/json", "{\"error\":\"range\"}"); closesocket(s); return; }
         // Keep Fork layers inside Fork zone and Base layers inside Base zone when moving up/down
@@ -3933,10 +4340,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         layers.erase(layers.begin() + static_cast<ptrdiff_t>(fromIdx));
         layers.insert(layers.begin() + static_cast<ptrdiff_t>(toIdx), std::move(item));
         bool ok = RewriteDataRootLayers(pi.profilePath, layers, pi.dataDir);
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/false);
         SendHttpResponse(s, 200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
         closesocket(s);
         return;
@@ -3969,7 +4373,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         bool copyIntoFork      = jb.get("copyIntoFork") && jb.get("copyIntoFork")->asBool();
 
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) {
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
             SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}");
             closesocket(s);
             return;
@@ -4018,10 +4422,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         layers.insert(layers.begin(), RawLayerEntry{ finalMountPath, true, true });
 
         bool ok = RewriteDataRootLayers(pi.profilePath, layers, pi.dataDir);
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/false);
         JsonValue::Object resp;
         resp["ok"]     = ok;
         resp["name"]   = BaseNameUtf8(finalMountPath);
@@ -4038,7 +4439,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
         size_t idx = jb.get("index") ? static_cast<size_t>(jb.get("index")->asUint64()) : 999999;
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
         auto layers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
         if (idx >= layers.size() || !layers[idx].isFork) {
             SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"not_a_fork_layer\"}");
@@ -4049,10 +4450,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string removedName = BaseNameUtf8(layers[idx].path);
         layers.erase(layers.begin() + static_cast<ptrdiff_t>(idx));
         bool ok = RewriteDataRootLayers(pi.profilePath, layers, pi.dataDir);
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/false);
         JsonValue::Object resp;
         resp["ok"] = ok;
         resp["removedName"] = removedName;
@@ -4067,7 +4465,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
         size_t idx = jb.get("index") ? static_cast<size_t>(jb.get("index")->asUint64()) : 999999;
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
         auto layers = ReadDataRootLayers(pi.profilePath, pi.dataDir);
         if (idx >= layers.size()) { SendHttpResponse(s, 400, "application/json", "{\"error\":\"index\"}"); closesocket(s); return; }
 
@@ -4088,10 +4486,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         }
 
         bool ok = RewriteDataRootLayers(pi.profilePath, layers, pi.dataDir);
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/false);
         JsonValue::Object resp;
         resp["ok"]     = ok;
         resp["name"]   = BaseNameUtf8(item.path);
@@ -4129,7 +4524,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         ParseJson(body, jb, err);
         std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
         ProfileInfo pi;
-        if (FindProfileById(workspaceRoot_, pid, pi)) {
+        if (FindExactProfileById(workspaceRoot_, pid, pi)) {
             DeleteFileW((pi.profileDir + L"\\.fork_rebuild_needed.json").c_str());
             DeleteFileW((ParentDirW(pi.profilePath) + L"\\.fork_rebuild_needed.json").c_str());
         }
@@ -4198,10 +4593,12 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 stratum::nexus::ApplyCollectionAutopilot(
                     pi.profileDir, pi.profilePath, pi.gameDir, pi.dataDir,
                     sharedCasDl, manifestDir, pi.engineId, pi.loadOrderFormat);
-                std::lock_guard<std::mutex> lk(g_tel.mu);
-                g_tel.scanCache.erase(pi.id);
-                g_tel.launchDoctorStamp.erase(pi.id);
-                g_tel.preflightCache.erase(pi.id);
+                InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
+                {
+                    std::lock_guard<std::mutex> lk(g_tel.mu);
+                    g_tel.launchDoctorStamp.erase(pi.id);
+                    g_tel.preflightCache.erase(pi.id);
+                }
                 doctorCached = false;
             } else if (pi.loadOrderFormat == "bethesda_plugins_txt") {
                 stratum::nexus::SeedDefaultBethesdaProfileInis(pi.profileDir, pi.gameDir, pi.engineId);
@@ -4210,8 +4607,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                     uint32_t lf = stratum::nexus::SyncProfileLightFlagsOverlay(
                         pi.profileDir, pi.profilePath, pi.dataDir, manifestDir, pi.engineId);
                     if (lf > 0) {
-                        std::lock_guard<std::mutex> lk(g_tel.mu);
-                        g_tel.scanCache.erase(pi.id);
+                        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
                     }
                 }
             }
@@ -4225,8 +4621,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                     auto docRes = stratum::engines::RunEngineDoctorAutoFix(
                         workspaceRoot_, pi.profileDir, pi.profilePath, pi.gameDir, pi.dataDir, pi.engineId, docOpts);
                     if (docRes.ok && (docRes.eslFlaggedCount > 0 || docRes.mainBa2Offloaded > 0 || docRes.texBa2Merged > 0)) {
-                        std::lock_guard<std::mutex> lk(g_tel.mu);
-                        g_tel.scanCache.erase(pi.id);
+                        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
                     }
                 }
                 std::string postStamp = ComputeProfileLaunchStamp(pi);
@@ -4649,19 +5044,8 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             closesocket(s);
             return;
         }
-        CachedProfileScan scan;
-        bool hasScan = false;
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            auto it = g_tel.scanCache.find(pi.id);
-            if (it != g_tel.scanCache.end()) { scan = it->second; hasScan = true; }
-        }
-        if (!hasScan) {
-            scan = ScanProfileLayersAndConflicts(pi);
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache[pi.id] = scan;
-        }
-        SendHttpResponse(s, 200, "application/json", SerializeJson(BuildCrashReportV2(pi, scan), 0));
+        auto scan = GetOrScanProfile(pi);
+        SendHttpResponse(s, 200, "application/json", SerializeJson(BuildCrashReportV2(pi, *scan), 0));
         closesocket(s);
         return;
     }
@@ -4684,18 +5068,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             closesocket(s);
             return;
         }
-        CachedProfileScan scan;
-        bool hasScan = false;
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            auto it = g_tel.scanCache.find(pi.id);
-            if (it != g_tel.scanCache.end()) { scan = it->second; hasScan = true; }
-        }
-        if (!hasScan) {
-            scan = ScanProfileLayersAndConflicts(pi);
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache[pi.id] = scan;
-        }
+        auto scan = GetOrScanProfile(pi);
 
         stratum::crash::SessionForensics sf{};
         std::string vfsRaw;
@@ -4703,7 +5076,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             sf = stratum::crash::ParseSessionForensics(vfsRaw);
         }
         stratum::crash::CrashFinding finding;
-        bool ok = stratum::crash::ParseSingleCrashLog(fileName, content, sf, scan.vfsIndex, pi.name, pi.gameName, finding);
+        bool ok = stratum::crash::ParseSingleCrashLog(fileName, content, sf, scan->vfsIndex, pi.name, pi.gameName, finding);
         JsonValue::Object resp;
         resp["ok"]      = ok;
         resp["session"] = SessionForensicsToJson(sf);
@@ -4733,7 +5106,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
         std::string lbl = jb.get("label")     ? jb.get("label")->asString()     : "";
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
         std::string newId;
         bool ok = CreateSnapshot(pi, lbl, newId);
         JsonValue::Object resp; resp["ok"] = ok; resp["id"] = newId;
@@ -4747,12 +5120,9 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
         std::string sid = jb.get("id")        ? jb.get("id")->asString()        : "";
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) { SendHttpResponse(s, 404, "application/json", "{\"error\":\"profile\"}"); closesocket(s); return; }
         bool ok = RestoreSnapshot(pi, sid);
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
         SendHttpResponse(s, 200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
         closesocket(s);
         return;
@@ -5000,8 +5370,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 std::string rwErr;
                 if (RewriteProfileGameDirInStratum(pi.profilePath, WideToUtf8(pi.gameDir), gameDir, adapter->ModsMountRelative(), rwErr)) {
                     profileUpdated = true;
-                    std::lock_guard<std::mutex> lk(g_tel.mu);
-                    g_tel.scanCache.erase(pi.id);
+                    InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
                 }
             }
         }
@@ -5055,10 +5424,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             closesocket(s);
             return;
         }
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
         // Also remember this valid path for the engine so future profiles pick it up automatically!
         {
             std::string engKey = adapter->Id();
@@ -5239,7 +5605,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             }
             std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
             ProfileInfo pi;
-            if (!FindProfileById(workspaceRoot_, pid, pi)) {
+            if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
                 SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
                 closesocket(s);
                 return;
@@ -5266,6 +5632,688 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             closesocket(s);
             return;
         }
+    }
+
+    // ==================== V1.3.0: DETERMINISTIC LOAD ORDER AUTO-SORT (TES4 MAST + BANNERLORD) ====================
+    if (path == "/api/load-order/auto-sort" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        bool dryRun = jb.get("dryRun") && jb.get("dryRun")->asBool();
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+
+        auto adapter = stratum::engines::CreateAdapterById(pi.engineId, workspaceRoot_);
+        std::string fmt = adapter->LoadOrderFormat();
+        std::wstring loPath = (fmt == "bethesda_plugins_txt" && !pi.appDataProfileDir.empty())
+            ? (pi.appDataProfileDir + L"\\plugins.txt")
+            : adapter->ProfileLoadOrderPath(pi.profileDir);
+
+        std::string snapId;
+        if (!dryRun) {
+            CreateSnapshot(pi, "Pre-AutoSort", snapId);
+        }
+
+        if (fmt == "bethesda_plugins_txt") {
+            auto entries = adapter->ParseLoadOrder(loPath);
+            if (entries.empty()) {
+                JsonValue::Object resp;
+                resp["ok"] = true;
+                resp["format"] = fmt;
+                resp["totalPlugins"] = static_cast<uint64_t>(0);
+                resp["movedCount"] = static_cast<uint64_t>(0);
+                resp["inversionsFixed"] = static_cast<uint64_t>(0);
+                resp["cyclesBroken"] = static_cast<uint64_t>(0);
+                resp["missingMasters"] = JsonValue::Array{};
+                resp["backupSnapshotId"] = snapId;
+                SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+                closesocket(s);
+                return;
+            }
+
+            // Build winning physical path lookup: vanilla Data -> active VFS layers -> overwrite\Data
+            std::unordered_map<std::string, std::wstring> pluginPaths;
+            auto indexDirPlugins = [&](const std::wstring& dir) {
+                if (dir.empty()) return;
+                WIN32_FIND_DATAW fd{};
+                HANDLE h = FindFirstFileExW(ToLongPathW(dir + L"\\*").c_str(), FindExInfoBasic, &fd,
+                                            FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+                if (h == INVALID_HANDLE_VALUE) return;
+                do {
+                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+                    std::string low = ToLowerAsciiStr(WideToUtf8(fd.cFileName));
+                    if (IsBethesdaPluginExt(low)) {
+                        pluginPaths[low] = dir + L"\\" + fd.cFileName;
+                    }
+                } while (FindNextFileW(h, &fd));
+                FindClose(h);
+            };
+            indexDirPlugins(pi.dataDir);
+            auto addScanPlugins = [&](const std::shared_ptr<const CachedProfileScan>& sc) {
+                if (!sc) return;
+                for (const auto& ent : sc->vfsIndex.entries) {
+                    if (ent.modMetaIdx >= sc->vfsIndex.mods.size()) continue;
+                    if (ent.relOrig.find('\\') != std::string::npos || ent.relOrig.find('/') != std::string::npos) continue;
+                    std::string low = ToLowerAsciiStr(ent.relOrig);
+                    if (IsBethesdaPluginExt(low)) {
+                        const auto& mod = sc->vfsIndex.mods[ent.modMetaIdx];
+                        if (!mod.rootDir.empty()) {
+                            pluginPaths[low] = mod.rootDir + L"\\" + Utf8ToWide(ent.relOrig);
+                        }
+                    }
+                }
+            };
+            addScanPlugins(GetOrScanProfile(pi, false));
+            indexDirPlugins(pi.overwriteData);
+
+            // If any plugin listed in plugins.txt is missing from cached VFS scan, refresh scan once from disk
+            bool anyUnresolved = false;
+            for (const auto& e : entries) {
+                if (pluginPaths.find(ToLowerAsciiStr(e.name)) == pluginPaths.end()) {
+                    anyUnresolved = true;
+                    break;
+                }
+            }
+            if (anyUnresolved) {
+                addScanPlugins(GetOrScanProfile(pi, true));
+                indexDirPlugins(pi.overwriteData);
+            }
+
+            const size_t N = entries.size();
+            std::unordered_map<std::string, size_t> idxByLow;
+            idxByLow.reserve(N * 2);
+            std::vector<std::string> lowNames(N);
+            for (size_t i = 0; i < N; ++i) {
+                lowNames[i] = ToLowerAsciiStr(entries[i].name);
+                if (idxByLow.find(lowNames[i]) == idxByLow.end()) idxByLow[lowNames[i]] = i;
+            }
+
+            auto officialBaseOrder = [](const std::string& low) -> int {
+                static const std::unordered_map<std::string, int> kOfficial = {
+                    {"fallout4.esm", 1}, {"dlcrobot.esm", 2}, {"dlcworkshop01.esm", 3}, {"dlccoast.esm", 4},
+                    {"dlcworkshop02.esm", 5}, {"dlcworkshop03.esm", 6}, {"dlcnukaworld.esm", 7},
+                    {"skyrim.esm", 1}, {"update.esm", 2}, {"dawnguard.esm", 3}, {"hearthfires.esm", 4}, {"dragonborn.esm", 5},
+                    {"starfield.esm", 1}, {"shatteredspace.esm", 2}, {"constellation.esm", 3}, {"oldmars.esm", 4},
+                    {"blueprintships-starfield.esm", 5},
+                    {"oblivion.esm", 1}, {"falloutnv.esm", 1}, {"deadmoney.esm", 2}, {"honesthearts.esm", 3},
+                    {"oldworldblues.esm", 4}, {"lonesomeroad.esm", 5}, {"gunrunnersarsenal.esm", 6},
+                    {"fallout3.esm", 1}
+                };
+                auto it = kOfficial.find(low);
+                if (it != kOfficial.end()) return it->second;
+                if (low.rfind("cc", 0) == 0 && (low.ends_with(".esl") || low.ends_with(".esm"))) return 50;
+                return -1;
+            };
+
+            std::vector<int> tier(N, 200);
+            std::vector<std::vector<size_t>> adj(N);
+            std::vector<size_t> inDeg(N, 0);
+            std::vector<std::pair<size_t, size_t>> edges;
+            JsonValue::Array missingArr;
+            uint64_t inversionsBefore = 0;
+
+            for (size_t i = 0; i < N; ++i) {
+                const std::string& low = lowNames[i];
+                int offRank = officialBaseOrder(low);
+                uint32_t tesFlags = 0;
+                std::vector<std::string> masters;
+                auto pit = pluginPaths.find(low);
+                if (pit != pluginPaths.end()) {
+                    ExtractTes4Masters(pit->second, masters, &tesFlags);
+                }
+
+                if (offRank >= 0) {
+                    tier[i] = offRank; // 1..50 official base/DLC/CC
+                } else if (low.rfind("stratumturbo_", 0) == 0) {
+                    tier[i] = 300; // STRATUM Turbo BA2 loader dummy ESPs stay at bottom
+                } else if (low.ends_with(".esm") || low.ends_with(".esl") || (tesFlags & 0x0001u) != 0) {
+                    tier[i] = 100; // Master block (.esm / .esl / Master-flagged .esp)
+                } else {
+                    tier[i] = 200; // Regular .esp / ESP-FE
+                }
+
+                std::set<size_t> seenParents;
+                for (const auto& mName : masters) {
+                    std::string mLow = ToLowerAsciiStr(mName);
+                    auto mit = idxByLow.find(mLow);
+                    if (mit != idxByLow.end()) {
+                        size_t pIdx = mit->second;
+                        if (pIdx != i && seenParents.insert(pIdx).second) {
+                            adj[pIdx].push_back(i);
+                            inDeg[i]++;
+                            edges.emplace_back(pIdx, i);
+                            if (pIdx > i) inversionsBefore++;
+                        }
+                    } else if (pluginPaths.find(mLow) == pluginPaths.end()) {
+                        JsonValue::Object mo;
+                        mo["plugin"] = entries[i].name;
+                        mo["master"] = mName;
+                        missingArr.push_back(std::move(mo));
+                    }
+                }
+            }
+
+            // Stable Kahn topological sort prioritized by (tier, originalIndex)
+            struct QItem {
+                int t;
+                size_t orig;
+                bool operator>(const QItem& o) const {
+                    if (t != o.t) return t > o.t;
+                    return orig > o.orig;
+                }
+            };
+            std::priority_queue<QItem, std::vector<QItem>, std::greater<QItem>> pq;
+            for (size_t i = 0; i < N; ++i) {
+                if (inDeg[i] == 0) pq.push(QItem{ tier[i], i });
+            }
+
+            std::vector<bool> emitted(N, false);
+            std::vector<size_t> sortedIdx;
+            sortedIdx.reserve(N);
+            uint64_t cyclesBroken = 0;
+
+            auto drainPq = [&]() {
+                while (!pq.empty()) {
+                    auto cur = pq.top(); pq.pop();
+                    if (emitted[cur.orig]) continue;
+                    emitted[cur.orig] = true;
+                    sortedIdx.push_back(cur.orig);
+                    for (size_t nxt : adj[cur.orig]) {
+                        if (!emitted[nxt] && inDeg[nxt] > 0) {
+                            if (--inDeg[nxt] == 0) pq.push(QItem{ tier[nxt], nxt });
+                        }
+                    }
+                }
+            };
+            drainPq();
+            while (sortedIdx.size() < N) {
+                size_t best = N;
+                for (size_t i = 0; i < N; ++i) {
+                    if (emitted[i]) continue;
+                    if (best == N ||
+                        inDeg[i] < inDeg[best] ||
+                        (inDeg[i] == inDeg[best] && (tier[i] < tier[best] || (tier[i] == tier[best] && i < best)))) {
+                        best = i;
+                    }
+                }
+                if (best == N) break;
+                cyclesBroken++;
+                emitted[best] = true;
+                sortedIdx.push_back(best);
+                for (size_t nxt : adj[best]) {
+                    if (!emitted[nxt] && inDeg[nxt] > 0) {
+                        if (--inDeg[nxt] == 0) pq.push(QItem{ tier[nxt], nxt });
+                    }
+                }
+                drainPq();
+            }
+
+            std::vector<size_t> newPos(N, 0);
+            std::vector<stratum::engines::LoadOrderEntry> sortedEntries;
+            sortedEntries.reserve(N);
+            uint64_t movedCount = 0;
+            for (size_t pos = 0; pos < sortedIdx.size(); ++pos) {
+                size_t oldIdx = sortedIdx[pos];
+                newPos[oldIdx] = pos;
+                if (oldIdx != pos) movedCount++;
+                auto e = entries[oldIdx];
+                e.orderIndex = static_cast<int>(pos + 1);
+                sortedEntries.push_back(std::move(e));
+            }
+
+            uint64_t inversionsAfter = 0;
+            for (const auto& ed : edges) {
+                if (newPos[ed.first] > newPos[ed.second]) inversionsAfter++;
+            }
+            uint64_t inversionsFixed = (inversionsBefore > inversionsAfter) ? (inversionsBefore - inversionsAfter) : 0;
+
+            bool wrote = true;
+            if (!dryRun) {
+                wrote = adapter->WriteLoadOrder(loPath, sortedEntries);
+                // Keep sibling loadorder.txt in sync if present
+                std::wstring loTxt = pi.appDataProfileDir.empty() ? L"" : (pi.appDataProfileDir + L"\\loadorder.txt");
+                if (!loTxt.empty() && GetFileAttributesW(loTxt.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    std::string oldLo;
+                    std::vector<std::string> keptHeader;
+                    if (ReadUtf8File(loTxt, oldLo)) {
+                        std::istringstream iss(oldLo);
+                        std::string ln;
+                        while (std::getline(iss, ln)) {
+                            while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ' || ln.back() == '\t')) ln.pop_back();
+                            if (ln.empty() || ln[0] == '#') continue;
+                            if (idxByLow.find(ToLowerAsciiStr(ln)) == idxByLow.end()) keptHeader.push_back(ln);
+                        }
+                    }
+                    std::ostringstream oss;
+                    oss << "# Automatically sorted by STRATUM TES4 MAST Auto-Sort\n";
+                    for (const auto& h : keptHeader) oss << h << "\n";
+                    for (const auto& e : sortedEntries) oss << e.name << "\n";
+                    WriteUtf8File(loTxt, oss.str());
+                }
+            }
+
+            JsonValue::Object resp;
+            resp["ok"]               = wrote;
+            resp["dryRun"]           = dryRun;
+            resp["format"]           = fmt;
+            resp["totalPlugins"]     = static_cast<uint64_t>(sortedEntries.size());
+            resp["movedCount"]       = movedCount;
+            resp["inversionsBefore"] = inversionsBefore;
+            resp["inversionsAfter"]  = inversionsAfter;
+            resp["inversionsFixed"]  = inversionsFixed;
+            resp["cyclesBroken"]     = cyclesBroken;
+            resp["missingMasters"]   = std::move(missingArr);
+            resp["backupSnapshotId"] = snapId;
+            SendHttpResponse(s, wrote ? 200 : 500, "application/json", SerializeJson(resp, 0));
+            closesocket(s);
+            return;
+        }
+
+        if (fmt == "bannerlord_launcher_xml") {
+            auto entries = adapter->ParseLoadOrder(loPath);
+            std::unordered_map<std::string, bool> enabledById;
+            for (const auto& e : entries) enabledById[ToLowerAsciiStr(e.name)] = e.enabled;
+
+            std::vector<stratum::engines::BannerlordModuleMeta> metas;
+            auto scanModulesRoot = [&](const std::wstring& rootDir) {
+                if (rootDir.empty()) return;
+                WIN32_FIND_DATAW fd{};
+                HANDLE h = FindFirstFileW((rootDir + L"\\*").c_str(), &fd);
+                if (h == INVALID_HANDLE_VALUE) return;
+                do {
+                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) continue;
+                    if (fd.cFileName[0] == L'.') continue;
+                    std::wstring subDir = rootDir + L"\\" + fd.cFileName;
+                    stratum::engines::BannerlordModuleMeta m;
+                    if (stratum::engines::ParseBannerlordSubModuleXml(subDir + L"\\SubModule.xml", m)) {
+                        metas.push_back(std::move(m));
+                    } else if (stratum::engines::ParseBannerlordSubModuleXml(subDir + L"\\Modules\\" + fd.cFileName + L"\\SubModule.xml", m)) {
+                        metas.push_back(std::move(m));
+                    }
+                } while (FindNextFileW(h, &fd));
+                FindClose(h);
+            };
+            scanModulesRoot(pi.gameDir + L"\\Modules");
+            scanModulesRoot(pi.profileDir + L"\\mods");
+            scanModulesRoot(pi.profileDir + L"\\mods_fomod");
+
+            auto sortedMetas = stratum::engines::SortBannerlordModules(metas);
+            std::vector<stratum::engines::LoadOrderEntry> sortedEntries;
+            int idx = 0;
+            for (const auto& m : sortedMetas) {
+                if (m.id.empty()) continue;
+                auto it = enabledById.find(ToLowerAsciiStr(m.id));
+                bool en = (it != enabledById.end()) ? it->second : m.official;
+                sortedEntries.push_back(stratum::engines::LoadOrderEntry{ m.id, en, ++idx });
+            }
+            uint64_t movedCount = 0;
+            for (size_t i = 0; i < sortedEntries.size(); ++i) {
+                if (i >= entries.size() || ToLowerAsciiStr(entries[i].name) != ToLowerAsciiStr(sortedEntries[i].name)) movedCount++;
+            }
+            bool wrote = dryRun ? true : (!sortedEntries.empty() && adapter->WriteLoadOrder(loPath, sortedEntries));
+            JsonValue::Object resp;
+            resp["ok"]               = wrote;
+            resp["dryRun"]           = dryRun;
+            resp["format"]           = fmt;
+            resp["totalPlugins"]     = static_cast<uint64_t>(sortedEntries.size());
+            resp["movedCount"]       = movedCount;
+            resp["inversionsFixed"]  = static_cast<uint64_t>(0);
+            resp["cyclesBroken"]     = static_cast<uint64_t>(0);
+            resp["missingMasters"]   = JsonValue::Array{};
+            resp["backupSnapshotId"] = snapId;
+            SendHttpResponse(s, wrote ? 200 : 500, "application/json", SerializeJson(resp, 0));
+            closesocket(s);
+            return;
+        }
+
+        JsonValue::Object resp;
+        resp["ok"]     = false;
+        resp["error"]  = "autosort_unsupported_format";
+        resp["format"] = fmt;
+        SendHttpResponse(s, 400, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    // ==================== V1.3.0: 1-CLICK EXTERNAL VFS TOOLS (xEdit / BodySlide / Pandora / DynDOLOD) ====================
+    if (path == "/api/tools" && method == "GET") {
+        ProfileInfo pi;
+        if (!FindProfileById(workspaceRoot_, query["profileId"], pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        auto scan = GetOrScanProfile(pi);
+        auto tools = DiscoverProfileVfsTools(pi, scan);
+        JsonValue::Array arr;
+        for (const auto& t : tools) {
+            JsonValue::Object o;
+            o["id"]           = t.id;
+            o["name"]         = t.name;
+            o["exePath"]      = t.exePath;
+            o["args"]         = t.args;
+            o["category"]     = t.category;
+            o["autoDetected"] = t.autoDetected;
+            arr.push_back(std::move(o));
+        }
+        JsonValue::Object resp;
+        resp["ok"]        = true;
+        resp["profileId"] = pi.id;
+        resp["tools"]     = std::move(arr);
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/tools/browse" && method == "POST") {
+        std::wstring picked;
+        bool ok = PickExeFileDialogW(picked, L"Select Tool Executable (.exe) to Run Inside STRATUM VFS");
+        JsonValue::Object resp;
+        resp["ok"] = ok;
+        if (ok) {
+            resp["path"] = WideToUtf8(picked);
+            size_t sl = picked.find_last_of(L"\\/");
+            std::wstring fn = (sl == std::wstring::npos) ? picked : picked.substr(sl + 1);
+            if (ToLowerW(fn).ends_with(L".exe") && fn.size() > 4) fn = fn.substr(0, fn.size() - 4);
+            resp["name"] = WideToUtf8(fn);
+        }
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/tools/add" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid     = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        std::string name    = jb.get("name")      ? jb.get("name")->asString()      : "";
+        std::string exePath = jb.get("exePath")   ? jb.get("exePath")->asString()   : "";
+        std::string args    = jb.get("args")      ? jb.get("args")->asString()      : "";
+        std::string cat     = jb.get("category")  ? jb.get("category")->asString()  : "Custom";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        std::wstring exeW = Utf8ToWide(exePath);
+        DWORD attr = exeW.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(ToLongPathW(exeW).c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY) != 0 || !ToLowerW(exeW).ends_with(L".exe")) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"invalid_exe_path\"}");
+            closesocket(s);
+            return;
+        }
+        if (name.empty()) {
+            size_t sl = exePath.find_last_of("\\/");
+            name = (sl == std::string::npos) ? exePath : exePath.substr(sl + 1);
+            if (ToLowerAsciiStr(name).ends_with(".exe") && name.size() > 4) name = name.substr(0, name.size() - 4);
+        }
+        auto custom = LoadCustomVfsTools(pi.profileDir);
+        std::string newId = "usr_" + Sha256Bytes(reinterpret_cast<const uint8_t*>(exePath.data()), exePath.size()).substr(0, 12);
+        bool updated = false;
+        for (auto& c : custom) {
+            if (ToLowerAsciiStr(c.exePath) == ToLowerAsciiStr(exePath) || c.id == newId) {
+                c.name = name;
+                c.exePath = exePath;
+                c.args = args;
+                c.category = cat.empty() ? "Custom" : cat;
+                newId = c.id;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            custom.push_back(VfsToolEntry{ newId, name, exePath, args, cat.empty() ? "Custom" : cat, false });
+        }
+        bool saved = SaveCustomVfsTools(pi.profileDir, custom);
+        JsonValue::Object resp;
+        resp["ok"]      = saved;
+        resp["id"]      = newId;
+        resp["name"]    = name;
+        resp["exePath"] = exePath;
+        resp["args"]    = args;
+        SendHttpResponse(s, saved ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/tools/remove" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid    = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        std::string toolId = jb.get("id")        ? jb.get("id")->asString()        : "";
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        auto custom = LoadCustomVfsTools(pi.profileDir);
+        size_t before = custom.size();
+        custom.erase(std::remove_if(custom.begin(), custom.end(),
+                     [&](const VfsToolEntry& t) { return t.id == toolId; }), custom.end());
+        bool removed = (custom.size() != before);
+        bool saved = removed ? SaveCustomVfsTools(pi.profileDir, custom) : true;
+        JsonValue::Object resp;
+        resp["ok"]      = saved;
+        resp["removed"] = removed;
+        SendHttpResponse(s, saved ? 200 : 500, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    if (path == "/api/tools/launch" && method == "POST") {
+        JsonValue jb; std::string err;
+        if (!ParseJson(body, jb, err) || !jb.isObject()) {
+            SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+            closesocket(s);
+            return;
+        }
+        std::string pid     = jb.get("profileId") ? jb.get("profileId")->asString() : "";
+        std::string toolId  = jb.get("toolId")    ? jb.get("toolId")->asString()    : "";
+        std::string exePath = jb.get("exePath")   ? jb.get("exePath")->asString()   : "";
+        std::string args    = jb.get("args")      ? jb.get("args")->asString()      : "";
+        std::string toolName;
+        bool hasExplicitArgs = (jb.get("args") != nullptr);
+        bool waitTree    = !jb.get("waitTree") || jb.get("waitTree")->asBool();
+        bool dryRun      = jb.get("dryRun") && jb.get("dryRun")->asBool();
+        bool waitForExit = jb.get("waitForExit") && jb.get("waitForExit")->asBool();
+        DWORD waitTimeoutMs = 20000;
+        if (auto* tm = jb.get("timeoutMs")) {
+            uint64_t v = tm->asUint64();
+            if (v > 0 && v <= 60000) waitTimeoutMs = static_cast<DWORD>(v);
+        }
+
+        ProfileInfo pi;
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
+            closesocket(s);
+            return;
+        }
+        if (!toolId.empty()) {
+            auto scan = GetOrScanProfile(pi);
+            auto allTools = DiscoverProfileVfsTools(pi, scan);
+            for (const auto& t : allTools) {
+                if (t.id == toolId) {
+                    if (exePath.empty()) exePath = t.exePath;
+                    if (!hasExplicitArgs) args = t.args;
+                    toolName = t.name;
+                    break;
+                }
+            }
+        }
+        std::wstring exeW = Utf8ToWide(exePath);
+        DWORD attr = exeW.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(ToLongPathW(exeW).c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY) != 0 || !ToLowerW(exeW).ends_with(L".exe")) {
+            SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"tool_exe_not_found\"}");
+            closesocket(s);
+            return;
+        }
+        if (toolName.empty()) {
+            size_t sl = exePath.find_last_of("\\/");
+            toolName = (sl == std::string::npos) ? exePath : exePath.substr(sl + 1);
+        }
+
+        std::wstring runExe = ResolveStratumBinary(workspaceRoot_, L"StratumRun.exe");
+        std::wstring vfsDll = ResolveStratumBinary(workspaceRoot_, L"StratumVFS_x64.dll");
+        std::wstring flags = L" --quiet";
+        if (waitTree) flags += L" --wait-tree";
+        std::wstring cmd = L"\"" + runExe + L"\"" + flags + L" \"" + pi.profilePath + L"\" \"" + vfsDll + L"\" \"" + exeW + L"\"";
+        if (!args.empty()) cmd += L" " + Utf8ToWide(args);
+
+        if (dryRun) {
+            JsonValue::Object resp;
+            resp["ok"]       = true;
+            resp["dryRun"]   = true;
+            resp["toolName"] = toolName;
+            resp["exePath"]  = exePath;
+            resp["args"]     = args;
+            resp["workDir"]  = WideToUtf8(ParentDirW(exeW));
+            resp["command"]  = WideToUtf8(cmd);
+            SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+            closesocket(s);
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lk(g_tel.mu);
+            if (g_tel.launchActive) {
+                SendHttpResponse(s, 409, "application/json", "{\"ok\":false,\"error\":\"already_running\"}");
+                closesocket(s);
+                return;
+            }
+            g_tel.kernelState    = "ACTIVE";
+            g_tel.launchTime     = std::chrono::steady_clock::now();
+            g_tel.launchActive   = true;
+            g_tel.activeProfileId = pi.id;
+            g_tel.runningGameExe = "[VFS Tool] " + toolName;
+        }
+
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION procInfo{};
+        std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+        cmdBuf.push_back(L'\0');
+
+        BOOL started = CreateProcessW(runExe.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
+                                      CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &procInfo);
+        if (!started) {
+            DWORD gle = GetLastError();
+            RecordAppError("vfs_tool", "CreateProcessW(StratumRun.exe) failed err=" + std::to_string(gle) + " tool=" + toolName);
+            std::lock_guard<std::mutex> lk(g_tel.mu);
+            g_tel.kernelState = "STANDBY";
+            g_tel.launchActive = false;
+            g_tel.runningGameExe.clear();
+            SendHttpResponse(s, 500, "application/json", "{\"ok\":false,\"error\":\"tool_launch_failed\"}");
+            closesocket(s);
+            return;
+        }
+
+        HANDLE hJob = CreateJobObjectW(nullptr, nullptr);
+        if (hJob) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+            jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
+            if (!AssignProcessToJobObject(hJob, procInfo.hProcess)) {
+                CloseHandle(hJob);
+                hJob = nullptr;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_tel.mu);
+            if (g_tel.activeRunJob) CloseHandle(g_tel.activeRunJob);
+            g_tel.activeRunJob = hJob;
+            g_tel.activeRunPid = procInfo.dwProcessId;
+        }
+        ResumeThread(procInfo.hThread);
+        CloseHandle(procInfo.hThread);
+
+        HANDLE hRun = procInfo.hProcess;
+        DWORD runPidCopy = procInfo.dwProcessId;
+        std::string profIdCopy = pi.id;
+        std::string toolNameCopy = toolName;
+
+        auto finishToolRun = [runPidCopy, profIdCopy]() {
+            InvalidateProfileScan(profIdCopy, /*clearDiskFileCache=*/true);
+            std::lock_guard<std::mutex> lk(g_tel.mu);
+            if (g_tel.activeRunPid == runPidCopy) {
+                if (g_tel.activeRunJob) {
+                    CloseHandle(g_tel.activeRunJob);
+                    g_tel.activeRunJob = nullptr;
+                }
+                g_tel.activeRunPid = 0;
+                g_tel.launchActive = false;
+                g_tel.kernelState = "STANDBY";
+                g_tel.fo4Pid = 0;
+                g_tel.fo4RamMB = 0;
+                g_tel.runningGameExe.clear();
+            }
+        };
+
+        if (waitForExit) {
+            DWORD wres = WaitForSingleObject(hRun, waitTimeoutMs);
+            bool timedOut = (wres == WAIT_TIMEOUT);
+            DWORD exitCode = 0;
+            if (timedOut) {
+                TerminateProcess(hRun, 1);
+                exitCode = 1;
+            } else {
+                GetExitCodeProcess(hRun, &exitCode);
+            }
+            CloseHandle(hRun);
+            finishToolRun();
+
+            JsonValue::Object resp;
+            resp["ok"]       = !timedOut;
+            resp["state"]    = "EXITED";
+            resp["timedOut"] = timedOut;
+            resp["exitCode"] = static_cast<int64_t>(exitCode);
+            resp["toolName"] = toolName;
+            resp["exePath"]  = exePath;
+            resp["pid"]      = static_cast<uint64_t>(runPidCopy);
+            SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+            closesocket(s);
+            return;
+        }
+
+        std::thread([hRun, finishToolRun, toolNameCopy]() {
+            WaitForSingleObject(hRun, INFINITE);
+            DWORD exitCode = 0;
+            GetExitCodeProcess(hRun, &exitCode);
+            CloseHandle(hRun);
+            if (exitCode != 0 && exitCode != STILL_ACTIVE && exitCode != 1) {
+                RecordAppError("vfs_tool", "VFS Tool " + toolNameCopy + " exited with code " + std::to_string(exitCode));
+            }
+            finishToolRun();
+        }).detach();
+
+        JsonValue::Object resp;
+        resp["ok"]       = true;
+        resp["state"]    = "ACTIVE";
+        resp["toolName"] = toolName;
+        resp["exePath"]  = exePath;
+        resp["pid"]      = static_cast<uint64_t>(runPidCopy);
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
     }
 
     // ==================== MODULE #4A: NON-DESTRUCTIVE GUI CONFIG OVERLAY EDITOR ====================
@@ -5307,7 +6355,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             }
         }
         // 2. VFS Layer Mod Configs (.ini / .toml / .json)
-        for (const auto& cf : scan.configFiles) {
+        for (const auto& cf : scan->configFiles) {
             auto pit = patchMap.find(cf.relLower);
             uint64_t pCnt = (pit != patchMap.end()) ? static_cast<uint64_t>(pit->second.items.size()) : 0;
             std::wstring owPath = pi.overwriteData + L"\\" + Utf8ToWide(cf.relPath);
@@ -5354,7 +6402,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             return;
         }
         auto scan = GetOrScanProfile(pi);
-        auto tgt = ResolveConfigTarget(pi, scan, query["relPath"]);
+        auto tgt = ResolveConfigTarget(pi, *scan, query["relPath"]);
         if (!tgt.valid) {
             SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"config_not_found\"}");
             closesocket(s);
@@ -5421,13 +6469,13 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string pid     = jb.get("profileId") ? jb.get("profileId")->asString() : "";
         std::string relPath = jb.get("relPath")   ? jb.get("relPath")->asString()   : "";
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) {
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
             SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
             closesocket(s);
             return;
         }
         auto scan = GetOrScanProfile(pi);
-        auto tgt = ResolveConfigTarget(pi, scan, relPath);
+        auto tgt = ResolveConfigTarget(pi, *scan, relPath);
         if (!tgt.valid) {
             SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"config_not_found\"}");
             closesocket(s);
@@ -5469,7 +6517,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         } else {
             patchMap[keyLow] = fp;
             ok = stratum::config::SaveProfileConfigPatches(pi.profileDir, patchMap) &&
-                 MaterializeConfigPatchOnDisk(pi, scan, fp, owPath);
+                 MaterializeConfigPatchOnDisk(pi, *scan, fp, owPath);
         }
 
         JsonValue::Object resp;
@@ -5494,13 +6542,13 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string pid     = jb.get("profileId") ? jb.get("profileId")->asString() : "";
         std::string relPath = jb.get("relPath")   ? jb.get("relPath")->asString()   : "";
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) {
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
             SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile\"}");
             closesocket(s);
             return;
         }
         auto scan = GetOrScanProfile(pi);
-        auto tgt = ResolveConfigTarget(pi, scan, relPath);
+        auto tgt = ResolveConfigTarget(pi, *scan, relPath);
         auto patchMap = stratum::config::LoadProfileConfigPatches(pi.profileDir);
         patchMap.erase(ToLowerAsciiStr(tgt.valid ? tgt.relPath : relPath));
         bool ok = stratum::config::SaveProfileConfigPatches(pi.profileDir, patchMap);
@@ -5540,7 +6588,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         uint64_t reappliedFiles = 0, totalKeys = 0;
         for (const auto& kv : patchMap) {
             std::wstring owPath;
-            if (MaterializeConfigPatchOnDisk(pi, scan, kv.second, owPath)) {
+            if (MaterializeConfigPatchOnDisk(pi, *scan, kv.second, owPath)) {
                 ++reappliedFiles;
                 totalKeys += static_cast<uint64_t>(kv.second.items.size());
             }
@@ -5786,10 +6834,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         if (!reordered.empty()) {
             RewriteDataRootLayers(pi.profilePath, reordered, pi.dataDir);
         }
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
         auto freshScan = GetOrScanProfile(pi, true);
 
         // Apply load order if present
@@ -5829,7 +6874,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 if (!fp.relPath.empty() && !fp.items.empty()) {
                     patchMap[ToLowerAsciiStr(fp.relPath)] = fp;
                     std::wstring owPath;
-                    if (MaterializeConfigPatchOnDisk(pi, freshScan, fp, owPath)) ++patchesApplied;
+                    if (MaterializeConfigPatchOnDisk(pi, *freshScan, fp, owPath)) ++patchesApplied;
                 }
             }
             stratum::config::SaveProfileConfigPatches(pi.profileDir, patchMap);
@@ -6104,8 +7149,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             }), layers.end());
             layers.insert(layers.begin(), RawLayerEntry{ dstW, true, true });
             RewriteDataRootLayers(pi.profilePath, layers, pi.dataDir);
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
+            InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
         }
 
         JsonValue::Array appA, newA, misA;
@@ -6767,10 +7811,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         }), layers.end());
         layers.insert(layers.begin(), RawLayerEntry{ modFolder, true, true });
         RewriteDataRootLayers(pi.profilePath, layers, pi.dataDir);
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
 
         JsonValue::Object resp;
         resp["ok"]            = true;
@@ -6990,147 +8031,411 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             bool unwrapBethesda = (pi.loadOrderFormat == "bethesda_plugins_txt");
             auto fomodMems = stratum::config::LoadFomodMemory(pi.profileDir);
 
-            std::vector<std::wstring> newlyMounted;
+            // Persistent SHA-256 archive index keyed by (size, mtime64) — 0 ms hash hit for cached CAS archives!
+            struct ShaCacheEntry {
+                uint64_t size = 0;
+                uint64_t mtime = 0;
+                std::string sha256;
+            };
+            std::unordered_map<std::string, ShaCacheEntry> shaIndex;
+            std::mutex shaMu;
+            bool shaDirty = false;
+            std::wstring shaIndexPath = sharedCasDl + L"\\.sha256_index.json";
+            {
+                std::string rawIdx;
+                JsonValue jIdx;
+                std::string jErr;
+                if (ReadUtf8File(shaIndexPath, rawIdx) && ParseJson(rawIdx, jIdx, jErr) && jIdx.isObject()) {
+                    for (const auto& kv : jIdx.asObject()) {
+                        if (!kv.second.isObject()) continue;
+                        ShaCacheEntry e;
+                        if (auto* v = kv.second.get("sz"))  e.size = v->asUint64();
+                        if (auto* v = kv.second.get("mt"))  e.mtime = v->asUint64();
+                        if (auto* v = kv.second.get("sha")) e.sha256 = v->asString();
+                        if (e.sha256.size() == 64) shaIndex[kv.first] = std::move(e);
+                    }
+                }
+            }
+            auto flushShaIndex = [&]() {
+                std::lock_guard<std::mutex> lk(shaMu);
+                if (!shaDirty) return;
+                JsonValue::Object root;
+                for (const auto& kv : shaIndex) {
+                    JsonValue::Object eo;
+                    eo["sz"]  = kv.second.size;
+                    eo["mt"]  = kv.second.mtime;
+                    eo["sha"] = kv.second.sha256;
+                    root[kv.first] = std::move(eo);
+                }
+                WriteUtf8File(shaIndexPath, SerializeJson(root, 0));
+                shaDirty = false;
+            };
+            auto getOrComputeArchiveSha = [&](const std::wstring& archPath, const std::string& cacheKey) -> std::string {
+                WIN32_FILE_ATTRIBUTE_DATA fad{};
+                uint64_t sz = 0, mt = 0;
+                if (GetFileAttributesExW(ToLongPathW(archPath).c_str(), GetFileExInfoStandard, &fad)) {
+                    sz = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+                    mt = (static_cast<uint64_t>(fad.ftLastWriteTime.dwHighDateTime) << 32) | fad.ftLastWriteTime.dwLowDateTime;
+                    std::lock_guard<std::mutex> lk(shaMu);
+                    auto it = shaIndex.find(cacheKey);
+                    if (it != shaIndex.end() && it->second.size == sz && it->second.mtime == mt && it->second.sha256.size() == 64) {
+                        return it->second.sha256;
+                    }
+                }
+                std::string sha;
+                uint64_t hashedSz = 0;
+                Sha256File(archPath, sha, hashedSz);
+                if (sha.size() == 64 && sz > 0) {
+                    std::lock_guard<std::mutex> lk(shaMu);
+                    shaIndex[cacheKey] = ShaCacheEntry{ sz, mt, sha };
+                    shaDirty = true;
+                }
+                return sha;
+            };
+
+            // Pre-assign deterministic destination folder names & archive paths on main thread (zero race, exact order!)
+            const size_t Q = queue.size();
+            std::vector<std::wstring> archivePaths(Q);
+            std::vector<std::string>  archiveKeys(Q);
+            std::vector<std::wstring> modFolders(Q);
             std::set<std::wstring> usedModFolders;
-            bool accountIsPremium = false;
-            bool checkedPremiumApi = false;
-            for (size_t i = 0; i < queue.size(); ++i) {
-                if (g_nexusJob.cancel.load()) { setTerm("CANCELLED", "Cancelled by user"); return; }
-
-                // Proactive Rate-Limit Shield: never burn past zero quota!
-                auto curRl = stratum::nexus::GetLastRateLimits();
-                if (curRl.known && curRl.dailyRemaining <= 0 && curRl.hourlyRemaining <= 0) {
-                    setTerm("RATE_LIMITED", "rate_limit_exceeded");
-                    return;
-                }
-
+            for (size_t i = 0; i < Q; ++i) {
                 const auto& m = queue[i];
-                {
-                    std::lock_guard<std::mutex> lk(g_nexusJob.mu);
-                    g_nexusJob.prog.state = "DOWNLOADING";
-                    g_nexusJob.prog.currentIndex = static_cast<uint32_t>(i + 1);
-                    g_nexusJob.prog.currentModName = m.modName;
-                    g_nexusJob.prog.currentFileName = m.fileName;
-                    g_nexusJob.prog.currentBytes = 0;
-                    g_nexusJob.prog.currentTotalBytes = m.sizeBytes;
-                    g_nexusJob.prog.message = "Resolving CDN link: " + m.modName;
-                }
-
-                // Shared CAS nexus_downloads archive cache (0 re-downloads across profiles!)
                 std::wstring safeArchive = Utf8ToWide(m.domainName) + L"_" + std::to_wstring(m.fileId) + L"_" +
                                            SanitizeFolderNameW(m.fileName.empty() ? ("mod_" + std::to_string(m.modId) + ".zip") : m.fileName);
-                std::wstring archivePath = sharedCasDl + L"\\" + safeArchive;
+                archivePaths[i] = sharedCasDl + L"\\" + safeArchive;
+                archiveKeys[i]  = ToLowerAsciiStr(WideToUtf8(safeArchive));
 
-                if (GetFileAttributesW(archivePath.c_str()) == INVALID_FILE_ATTRIBUTES) {
-                    std::string cdnUrl, linkErr;
-                    uint32_t httpCode = 0;
-                    if (!stratum::nexus::ResolveNexusDownloadUrl(apiKey, m.domainName, m.modId, m.fileId,
-                                                                 cdnUrl, linkErr, host, "", "", &httpCode)) {
-                        // Deleted/wastebinned/hidden Nexus mods return HTTP 403 (often with empty body) even for Premium accounts!
-                        // Lazily verify account Premium status once on ambiguous 403 so we NEVER abort a Premium collection falsely.
-                        if (httpCode == 403 && !accountIsPremium && linkErr != "mod_unavailable_403" && !checkedPremiumApi) {
-                            checkedPremiumApi = true;
-                            auto uCheck = stratum::nexus::ValidateNexusApiKey(apiKey, host);
-                            if (uCheck.valid && uCheck.isPremium) accountIsPremium = true;
-                        }
-                        bool isDeleted403 = (httpCode == 403) && (accountIsPremium || linkErr == "mod_unavailable_403");
-                        std::string errLabel = isDeleted403 ? "mod_unavailable_403 (deleted/removed on Nexus — skipped)" : linkErr;
-                        {
-                            std::lock_guard<std::mutex> lk(g_nexusJob.mu);
-                            g_nexusJob.prog.failedMods++;
-                            g_nexusJob.prog.errors.push_back(m.modName + ": " + errLabel);
-                        }
-                        // WABBAJACK TOKEN-BUG SHIELD: IMMEDIATE HALT ON 401 / genuine non-premium 403 / 429 (ZERO RETRY SPAM!)
-                        if (httpCode == 401 || linkErr == "invalid_api_key") {
-                            setTerm("AUTH_REQUIRED", "invalid_api_key");
-                            return;
-                        }
-                        if (!isDeleted403 && (httpCode == 403 || linkErr == "nexus_premium_required")) {
-                            setTerm("PREMIUM_REQUIRED", "nexus_premium_required");
-                            return;
-                        }
-                        if (httpCode == 429 || linkErr == "rate_limit_exceeded") {
-                            setTerm("RATE_LIMITED", "rate_limit_exceeded");
-                            return;
-                        }
-                        continue;
-                    }
-                    accountIsPremium = true;
-
-                    std::string dlErr;
-                    bool dlOk = stratum::nexus::DownloadUrlToFile(
-                        cdnUrl, archivePath, g_nexusJob.cancel,
-                        [&](uint64_t done, uint64_t tot, double mbps) {
-                            std::lock_guard<std::mutex> lk(g_nexusJob.mu);
-                            g_nexusJob.prog.currentBytes = done;
-                            if (tot > 0) g_nexusJob.prog.currentTotalBytes = tot;
-                            g_nexusJob.prog.speedMBs = mbps;
-                        },
-                        dlErr);
-                    if (!dlOk) {
-                        std::lock_guard<std::mutex> lk(g_nexusJob.mu);
-                        g_nexusJob.prog.failedMods++;
-                        g_nexusJob.prog.errors.push_back(m.modName + ": " + dlErr);
-                        continue;
-                    }
-                    WIN32_FILE_ATTRIBUTE_DATA fad{};
-                    if (GetFileAttributesExW(archivePath.c_str(), GetFileExInfoStandard, &fad)) {
-                        uint64_t fsz = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
-                        std::lock_guard<std::mutex> lk(g_nexusJob.mu);
-                        g_nexusJob.prog.totalDownloadedBytes += fsz;
-                    }
-                }
-
-                std::string archSha;
-                uint64_t archSz = 0;
-                Sha256File(archivePath, archSha, archSz);
-
-                {
-                    std::lock_guard<std::mutex> lk(g_nexusJob.mu);
-                    g_nexusJob.prog.state = "EXTRACTING";
-                    g_nexusJob.prog.message = "Extracting: " + m.modName;
-                }
                 std::wstring baseFolderName = SanitizeFolderNameW(m.modName);
                 std::wstring lowBase = ToLowerW(baseFolderName);
                 if (usedModFolders.count(lowBase)) {
                     baseFolderName += L"_f" + std::to_wstring(m.fileId);
                 }
                 usedModFolders.insert(ToLowerW(baseFolderName));
-                std::wstring modFolder = modsDir + L"\\" + baseFolderName;
-                std::string extErr;
-                if (!stratum::nexus::ExtractModArchive(archivePath, modFolder, unwrapBethesda, extErr)) {
-                    std::lock_guard<std::mutex> lk(g_nexusJob.mu);
-                    g_nexusJob.prog.failedMods++;
-                    g_nexusJob.prog.errors.push_back(m.modName + ": " + extErr);
-                    continue;
-                }
+                modFolders[i] = modsDir + L"\\" + baseFolderName;
+            }
 
-                // Auto-replay saved FOMOD Memory if present
-                std::wstring fomodXml = modFolder + L"\\fomod\\ModuleConfig.xml";
-                if (GetFileAttributesW(fomodXml.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                    stratum::config::FomodConfig fcfg;
-                    if (stratum::config::ParseFomodModuleConfigXml(fomodXml, fcfg)) {
-                        std::string mKey = ToLowerAsciiStr(fcfg.moduleName.empty() ? m.modName : fcfg.moduleName);
-                        for (const auto& rec : fomodMems) {
-                            if (ToLowerAsciiStr(rec.modKey) == mKey) {
-                                std::wstring replayedDir = modFolder + L"_replayed";
-                                auto rr = stratum::config::ReplayFomodSelection(fcfg, rec, modFolder, replayedDir);
-                                if (rr.ok && rr.copiedFiles > 0) modFolder = replayedDir;
-                                break;
+            // Pipelined multi-threaded engine: up to 4 concurrent download workers + 2..4 extraction workers,
+            // protected by a single shared atomic<bool> halt trigger + first-uncached auth gate (Wabbajack Token-Bug Shield!)
+            std::atomic<bool> fatalHalt{ false };
+            std::atomic<bool> userCancelled{ false };
+            std::atomic<bool> dlStopFlag{ false };
+            std::mutex haltMu;
+            std::string haltState, haltMsg;
+            // First-uncached auth gate: prevents parallel burst on invalid API key (401) or Free account (403)!
+            // Exactly 1 uncached link resolves first; once Premium is confirmed, all 4 download workers run in parallel!
+            std::mutex gateMu;
+            std::condition_variable gateCv;
+            bool gateClaimed = false;
+            bool gateOpen    = false;
+
+            // Bounded extraction queue fed by download workers as soon as each archive is ready on disk
+            std::mutex extQMu;
+            std::condition_variable extQCv;
+            std::queue<size_t> extQueue;
+            bool downloadsFinished = false;
+
+            auto triggerHalt = [&](const std::string& st, const std::string& msg) {
+                {
+                    std::lock_guard<std::mutex> lk(haltMu);
+                    if (!fatalHalt.load()) {
+                        haltState = st;
+                        haltMsg   = msg;
+                        fatalHalt.store(true);
+                        dlStopFlag.store(true);
+                    }
+                }
+                gateCv.notify_all();
+                extQCv.notify_all();
+            };
+
+            // Mirror external /cancel flag into dlStopFlag cleanly
+            std::atomic<bool> monitorDone{ false };
+            std::thread cancelMirror([&]() {
+                while (!monitorDone.load()) {
+                    if (g_nexusJob.cancel.load()) {
+                        userCancelled.store(true);
+                        dlStopFlag.store(true);
+                        gateCv.notify_all();
+                        extQCv.notify_all();
+                        break;
+                    }
+                    Sleep(40);
+                }
+            });
+
+            std::mutex premMu;
+            bool accountIsPremium = false;
+            bool checkedPremiumApi = false;
+
+            std::atomic<size_t> nextCursor{ 0 };
+            std::atomic<uint32_t> completedCount{ 0 };
+            std::vector<std::wstring> slotMounted(Q);
+            std::vector<double> workerMbps(4, 0.0);
+            std::mutex speedMu;
+
+            const size_t dlWorkerCount  = (Q == 0) ? 0 : std::min<size_t>(4, Q);
+            const unsigned hwConc       = std::max(2u, std::thread::hardware_concurrency());
+            const size_t extWorkerCount = (Q == 0) ? 0 : std::min<size_t>(std::clamp<size_t>(hwConc / 4, 2, 4), Q);
+
+            auto downloadWorker = [&](size_t wid) {
+                while (!fatalHalt.load() && !dlStopFlag.load()) {
+                    size_t i = nextCursor.fetch_add(1);
+                    if (i >= Q) break;
+
+                    const auto& m = queue[i];
+                    const std::wstring& archivePath = archivePaths[i];
+
+                    bool cached = (GetFileAttributesW(ToLongPathW(archivePath).c_str()) != INVALID_FILE_ATTRIBUTES);
+                    if (!cached) {
+                        // Coordinate first-uncached auth gate so invalid/non-premium tokens emit at most 1 API call!
+                        bool isGateOwner = false;
+                        {
+                            std::unique_lock<std::mutex> glk(gateMu);
+                            if (!gateOpen) {
+                                if (!gateClaimed) {
+                                    gateClaimed = true;
+                                    isGateOwner = true;
+                                } else {
+                                    gateCv.wait(glk, [&]() { return gateOpen || fatalHalt.load() || dlStopFlag.load(); });
+                                }
+                            }
+                        }
+                        if (fatalHalt.load() || dlStopFlag.load()) {
+                            if (isGateOwner) {
+                                std::lock_guard<std::mutex> glk(gateMu);
+                                gateOpen = true;
+                                gateCv.notify_all();
+                            }
+                            break;
+                        }
+
+                        // Proactive Rate-Limit Shield: never burn past zero quota!
+                        auto curRl = stratum::nexus::GetLastRateLimits();
+                        if (curRl.known && curRl.dailyRemaining <= 0 && curRl.hourlyRemaining <= 0) {
+                            triggerHalt("RATE_LIMITED", "rate_limit_exceeded");
+                            if (isGateOwner) {
+                                std::lock_guard<std::mutex> glk(gateMu);
+                                gateOpen = true;
+                                gateCv.notify_all();
+                            }
+                            break;
+                        }
+
+                        {
+                            std::lock_guard<std::mutex> lk(g_nexusJob.mu);
+                            g_nexusJob.prog.state = "DOWNLOADING";
+                            g_nexusJob.prog.currentIndex = std::max<uint32_t>(g_nexusJob.prog.currentIndex, static_cast<uint32_t>(completedCount.load() + 1));
+                            g_nexusJob.prog.currentModName = m.modName;
+                            g_nexusJob.prog.currentFileName = m.fileName;
+                            g_nexusJob.prog.currentTotalBytes = m.sizeBytes;
+                            g_nexusJob.prog.message = "Downloading (" + std::to_string(dlWorkerCount) + "x): " + m.modName;
+                        }
+
+                        std::string cdnUrl, linkErr;
+                        uint32_t httpCode = 0;
+                        bool linkOk = stratum::nexus::ResolveNexusDownloadUrl(
+                            apiKey, m.domainName, m.modId, m.fileId, cdnUrl, linkErr, host, "", "", &httpCode);
+
+                        if (!linkOk) {
+                            bool isDeleted403 = false;
+                            if (httpCode == 403) {
+                                std::lock_guard<std::mutex> plk(premMu);
+                                if (!accountIsPremium && linkErr != "mod_unavailable_403" && !checkedPremiumApi) {
+                                    checkedPremiumApi = true;
+                                    auto uCheck = stratum::nexus::ValidateNexusApiKey(apiKey, host);
+                                    if (uCheck.valid && uCheck.isPremium) accountIsPremium = true;
+                                }
+                                isDeleted403 = (accountIsPremium || linkErr == "mod_unavailable_403");
+                            }
+                            std::string errLabel = isDeleted403 ? "mod_unavailable_403 (deleted/removed on Nexus — skipped)" : linkErr;
+                            {
+                                std::lock_guard<std::mutex> lk(g_nexusJob.mu);
+                                g_nexusJob.prog.failedMods++;
+                                g_nexusJob.prog.errors.push_back(m.modName + ": " + errLabel);
+                            }
+                            // WABBAJACK TOKEN-BUG SHIELD: IMMEDIATE HALT ON 401 / genuine non-premium 403 / 429!
+                            if (httpCode == 401 || linkErr == "invalid_api_key") {
+                                triggerHalt("AUTH_REQUIRED", "invalid_api_key");
+                            } else if (!isDeleted403 && (httpCode == 403 || linkErr == "nexus_premium_required")) {
+                                triggerHalt("PREMIUM_REQUIRED", "nexus_premium_required");
+                            } else if (httpCode == 429 || linkErr == "rate_limit_exceeded") {
+                                triggerHalt("RATE_LIMITED", "rate_limit_exceeded");
+                            }
+                            if (isGateOwner) {
+                                std::lock_guard<std::mutex> glk(gateMu);
+                                if (fatalHalt.load() || isDeleted403) {
+                                    gateOpen = true;
+                                } else {
+                                    gateClaimed = false;
+                                }
+                                gateCv.notify_all();
+                            }
+                            if (fatalHalt.load()) break;
+                            completedCount.fetch_add(1);
+                            continue;
+                        }
+
+                        {
+                            std::lock_guard<std::mutex> plk(premMu);
+                            accountIsPremium = true;
+                        }
+                        if (isGateOwner) {
+                            std::lock_guard<std::mutex> glk(gateMu);
+                            gateOpen = true;
+                            gateCv.notify_all();
+                        }
+
+                        std::string dlErr;
+                        bool dlOk = stratum::nexus::DownloadUrlToFile(
+                            cdnUrl, archivePath, dlStopFlag,
+                            [&, wid](uint64_t done, uint64_t tot, double mbps) {
+                                double totalMbps = mbps;
+                                {
+                                    std::lock_guard<std::mutex> slk(speedMu);
+                                    if (wid < workerMbps.size()) workerMbps[wid] = mbps;
+                                    totalMbps = 0.0;
+                                    for (double sp : workerMbps) totalMbps += sp;
+                                }
+                                std::lock_guard<std::mutex> lk(g_nexusJob.mu);
+                                g_nexusJob.prog.currentBytes = done;
+                                if (tot > 0) g_nexusJob.prog.currentTotalBytes = tot;
+                                g_nexusJob.prog.speedMBs = totalMbps;
+                            },
+                            dlErr);
+                        {
+                            std::lock_guard<std::mutex> slk(speedMu);
+                            if (wid < workerMbps.size()) workerMbps[wid] = 0.0;
+                        }
+                        if (!dlOk) {
+                            if (!fatalHalt.load() && !dlStopFlag.load()) {
+                                std::lock_guard<std::mutex> lk(g_nexusJob.mu);
+                                g_nexusJob.prog.failedMods++;
+                                g_nexusJob.prog.errors.push_back(m.modName + ": " + dlErr);
+                                completedCount.fetch_add(1);
+                            }
+                            continue;
+                        }
+                        WIN32_FILE_ATTRIBUTE_DATA fad{};
+                        if (GetFileAttributesExW(ToLongPathW(archivePath).c_str(), GetFileExInfoStandard, &fad)) {
+                            uint64_t fsz = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+                            std::lock_guard<std::mutex> lk(g_nexusJob.mu);
+                            g_nexusJob.prog.totalDownloadedBytes += fsz;
+                        }
+                    }
+
+                    // Hand off ready archive immediately to parallel extraction pool!
+                    {
+                        std::lock_guard<std::mutex> qlk(extQMu);
+                        extQueue.push(i);
+                    }
+                    extQCv.notify_one();
+                }
+            };
+
+            auto extractWorker = [&]() {
+                while (true) {
+                    size_t i = 0;
+                    {
+                        std::unique_lock<std::mutex> qlk(extQMu);
+                        extQCv.wait(qlk, [&]() {
+                            return !extQueue.empty() || downloadsFinished || fatalHalt.load() || dlStopFlag.load();
+                        });
+                        if (fatalHalt.load() || dlStopFlag.load()) break;
+                        if (extQueue.empty()) {
+                            if (downloadsFinished) break;
+                            continue;
+                        }
+                        i = extQueue.front();
+                        extQueue.pop();
+                    }
+
+                    const auto& m = queue[i];
+                    const std::wstring& archivePath = archivePaths[i];
+                    std::wstring modFolder = modFolders[i];
+
+                    std::string archSha = getOrComputeArchiveSha(archivePath, archiveKeys[i]);
+
+                    {
+                        std::lock_guard<std::mutex> lk(g_nexusJob.mu);
+                        if (g_nexusJob.prog.state != "DOWNLOADING") g_nexusJob.prog.state = "EXTRACTING";
+                        g_nexusJob.prog.currentIndex = std::min<uint32_t>(static_cast<uint32_t>(Q), completedCount.load() + 1);
+                        g_nexusJob.prog.message = "Extracting (" + std::to_string(extWorkerCount) + "x): " + m.modName;
+                    }
+
+                    std::string extErr;
+                    if (!stratum::nexus::ExtractModArchive(archivePath, modFolder, unwrapBethesda, extErr)) {
+                        std::lock_guard<std::mutex> lk(g_nexusJob.mu);
+                        g_nexusJob.prog.failedMods++;
+                        g_nexusJob.prog.errors.push_back(m.modName + ": " + extErr);
+                        completedCount.fetch_add(1);
+                        continue;
+                    }
+
+                    // Auto-replay saved FOMOD Memory if present
+                    std::wstring fomodXml = modFolder + L"\\fomod\\ModuleConfig.xml";
+                    if (GetFileAttributesW(ToLongPathW(fomodXml).c_str()) != INVALID_FILE_ATTRIBUTES) {
+                        stratum::config::FomodConfig fcfg;
+                        if (stratum::config::ParseFomodModuleConfigXml(fomodXml, fcfg)) {
+                            std::string mKey = ToLowerAsciiStr(fcfg.moduleName.empty() ? m.modName : fcfg.moduleName);
+                            for (const auto& rec : fomodMems) {
+                                if (ToLowerAsciiStr(rec.modKey) == mKey) {
+                                    std::wstring replayedDir = modFolder + L"_replayed";
+                                    auto rr = stratum::config::ReplayFomodSelection(fcfg, rec, modFolder, replayedDir);
+                                    if (rr.ok && rr.copiedFiles > 0) modFolder = replayedDir;
+                                    break;
+                                }
                             }
                         }
                     }
-                }
 
-                // Write Nexus provenance (.stratum_meta.json) for 1-click Update Checker!
-                stratum::nexus::WriteModNexusMeta(modFolder, m.domainName, m.modId, m.fileId, m.modName, m.version, archSha);
+                    // Write Nexus provenance (.stratum_meta.json) for 1-click Update Checker!
+                    stratum::nexus::WriteModNexusMeta(modFolder, m.domainName, m.modId, m.fileId, m.modName, m.version, archSha);
 
-                newlyMounted.push_back(modFolder);
-                {
-                    std::lock_guard<std::mutex> lk(g_nexusJob.mu);
-                    g_nexusJob.prog.installedMods++;
-                    g_nexusJob.prog.installedPaths.push_back(WideToUtf8(modFolder));
+                    slotMounted[i] = modFolder;
+                    uint32_t doneNow = completedCount.fetch_add(1) + 1;
+                    {
+                        std::lock_guard<std::mutex> lk(g_nexusJob.mu);
+                        g_nexusJob.prog.currentIndex = std::min<uint32_t>(static_cast<uint32_t>(Q), doneNow);
+                        g_nexusJob.prog.installedMods++;
+                        g_nexusJob.prog.installedPaths.push_back(WideToUtf8(modFolder));
+                    }
                 }
+            };
+
+            std::vector<std::thread> extThreads;
+            extThreads.reserve(extWorkerCount);
+            for (size_t e = 0; e < extWorkerCount; ++e) extThreads.emplace_back(extractWorker);
+
+            std::vector<std::thread> dlThreads;
+            dlThreads.reserve(dlWorkerCount);
+            for (size_t d = 0; d < dlWorkerCount; ++d) dlThreads.emplace_back(downloadWorker, d);
+
+            for (auto& t : dlThreads) if (t.joinable()) t.join();
+            {
+                std::lock_guard<std::mutex> qlk(extQMu);
+                downloadsFinished = true;
+            }
+            extQCv.notify_all();
+            for (auto& t : extThreads) if (t.joinable()) t.join();
+
+            monitorDone.store(true);
+            if (cancelMirror.joinable()) cancelMirror.join();
+            flushShaIndex();
+
+            if (fatalHalt.load()) {
+                setTerm(haltState, haltMsg);
+                return;
+            }
+            if (userCancelled.load() || g_nexusJob.cancel.load()) {
+                setTerm("CANCELLED", "Cancelled by user");
+                return;
+            }
+
+            std::vector<std::wstring> newlyMounted;
+            newlyMounted.reserve(Q);
+            for (size_t i = 0; i < Q; ++i) {
+                if (!slotMounted[i].empty()) newlyMounted.push_back(std::move(slotMounted[i]));
             }
 
             {
@@ -7196,10 +8501,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 pi.profileDir, pi.profilePath, pi.gameDir, pi.dataDir,
                 sharedCasDl, manifestDir, pi.engineId, pi.loadOrderFormat);
 
-            {
-                std::lock_guard<std::mutex> lk(g_tel.mu);
-                g_tel.scanCache.erase(pi.id);
-            }
+            InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
             std::string doneMsg = "Collection installed & auto-configured cleanly!";
             if (autoRes.ok && autoRes.pluginsEnabled > 0) {
                 doneMsg = "Auto-configured: " + std::to_string(autoRes.pluginsEnabled) + " plugins (" +
@@ -7352,10 +8654,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         } else if (ar.patchesFailed > 0) {
             RecordAppError("autopilot", "Autopilot patch failures=" + std::to_string(ar.patchesFailed) + " (profile=" + pi.slug + ")");
         }
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
         JsonValue::Object resp;
         resp["ok"]                          = ar.ok;
         resp["manifestFound"]               = ar.manifestFound;
@@ -8072,7 +9371,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         bool toGameRoot = jb.get("installToGameRoot") && jb.get("installToGameRoot")->asBool();
         std::string customHost = jb.get("customApiHost") ? jb.get("customApiHost")->asString() : "";
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) {
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
             SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
             closesocket(s);
             return;
@@ -8081,8 +9380,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         bool ok = stratum::engines::AutoInstallScriptExtender(workspaceRoot_, pi.engineId, pi.gameDir,
                                                               pi.profileDir, pi.profilePath, toGameRoot, ir, customHost);
         if (ok) {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
+            InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
         }
         JsonValue::Object resp;
         resp["ok"]               = ok;
@@ -8111,7 +9409,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         ParseJson(body, jb, err);
         std::string pid = (jb.isObject() && jb.get("profileId")) ? jb.get("profileId")->asString() : "";
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) {
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
             SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
             closesocket(s);
             return;
@@ -8393,10 +9691,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                     fwdNote += " + synced " + std::to_string(lfSynced) + " ESL light flag(s)";
                 }
             }
-            {
-                std::lock_guard<std::mutex> lk(g_tel.mu);
-                g_tel.scanCache.erase(pi.id);
-            }
+            InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
             {
                 std::lock_guard<std::mutex> lk(g_transJob.mu);
                 g_transJob.warnings = std::move(warns);
@@ -8448,17 +9743,14 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         ParseJson(body, jb, err);
         std::string pid = (jb.isObject() && jb.get("profileId")) ? jb.get("profileId")->asString() : "";
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) {
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
             SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
             closesocket(s);
             return;
         }
         uint32_t removed = 0;
         bool ok = stratum::nexus::ClearProfileTranslations(pi.profileDir, pi.profilePath, pi.dataDir, removed);
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
         JsonValue::Object resp;
         resp["ok"]           = ok;
         resp["removedCount"] = static_cast<uint64_t>(removed);
@@ -8473,7 +9765,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string pid  = (jb.isObject() && jb.get("profileId")) ? jb.get("profileId")->asString() : "";
         std::string lang = (jb.isObject() && jb.get("language"))  ? jb.get("language")->asString()  : "ru";
         ProfileInfo pi;
-        if (!FindProfileById(workspaceRoot_, pid, pi)) {
+        if (!FindExactProfileById(workspaceRoot_, pid, pi)) {
             SendHttpResponse(s, 404, "application/json", "{\"ok\":false,\"error\":\"profile_not_found\"}");
             closesocket(s);
             return;
@@ -8482,10 +9774,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             pi.profileDir, pi.profilePath, pi.dataDir, pi.engineId, lang, workspaceRoot_ + L"\\cache");
         uint32_t lfSynced = stratum::nexus::SyncProfileLightFlagsOverlay(
             pi.profileDir, pi.profilePath, pi.dataDir, pi.profileDir + L"\\manifest", pi.engineId);
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
         JsonValue::Object resp;
         resp["ok"]                      = fr.ok;
         resp["lightFlagsSynced"]        = static_cast<uint64_t>(lfSynced);
@@ -8650,8 +9939,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 g_wjJob.running = false;
             }
             if (!fin.profileId.empty()) {
-                std::lock_guard<std::mutex> lk(g_tel.mu);
-                g_tel.scanCache.erase(fin.profileId);
+                InvalidateProfileScan(fin.profileId, /*clearDiskFileCache=*/true);
             }
         }).detach();
 
@@ -8907,10 +10195,10 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                 diag["kernelState"]      = g_tel.kernelState;
                 diag["lastIndexedFiles"] = static_cast<uint64_t>(g_tel.lastIndexedFiles);
                 auto it = g_tel.scanCache.find(pi.id);
-                if (it != g_tel.scanCache.end()) {
-                    diag["activeMods"]     = static_cast<uint64_t>(it->second.activeMods);
-                    diag["totalConflicts"] = static_cast<uint64_t>(it->second.totalConflicts);
-                    diag["pluginCount"]    = static_cast<uint64_t>(it->second.pluginCount);
+                if (it != g_tel.scanCache.end() && it->second) {
+                    diag["activeMods"]     = static_cast<uint64_t>(it->second->activeMods);
+                    diag["totalConflicts"] = static_cast<uint64_t>(it->second->totalConflicts);
+                    diag["pluginCount"]    = static_cast<uint64_t>(it->second->pluginCount);
                 }
             }
             {
@@ -9042,6 +10330,12 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         }
 
         std::string latestVer = mj.get("version") ? mj.get("version")->asString() : "";
+        std::string sha256    = mj.get("sha256") ? mj.get("sha256")->asString() : "";
+        uint64_t sizeBytes    = mj.get("sizeBytes") ? mj.get("sizeBytes")->asUint64(0) : static_cast<uint64_t>(0);
+        std::string dlUrl     = mj.get("downloadUrl") ? mj.get("downloadUrl")->asString() : "";
+        std::string sigHex    = mj.get("signature") ? mj.get("signature")->asString() : "";
+        std::string sigAlg    = mj.get("signatureAlg") ? mj.get("signatureAlg")->asString() : "";
+        bool sigValid         = !sigHex.empty() && VerifyOtaManifestSignature(latestVer, channel, sha256, sizeBytes, dlUrl, sigHex);
         bool avail = (!latestVer.empty() && CompareSemverStr(latestVer, STRATUM_VERSION_STR) > 0);
         JsonValue::Object resp;
         resp["ok"]              = true;
@@ -9051,9 +10345,12 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["latestVersion"]   = latestVer;
         resp["updateAvailable"] = avail;
         resp["publishedAt"]     = mj.get("publishedAt") ? mj.get("publishedAt")->asString() : "";
-        resp["sha256"]          = mj.get("sha256") ? mj.get("sha256")->asString() : "";
-        resp["sizeBytes"]       = mj.get("sizeBytes") ? mj.get("sizeBytes")->asUint64(0) : static_cast<uint64_t>(0);
-        resp["downloadUrl"]     = mj.get("downloadUrl") ? mj.get("downloadUrl")->asString() : "";
+        resp["sha256"]          = sha256;
+        resp["sizeBytes"]       = sizeBytes;
+        resp["downloadUrl"]     = dlUrl;
+        resp["signature"]       = sigHex;
+        resp["signatureAlg"]    = sigAlg;
+        resp["signatureValid"]  = sigValid;
         resp["changelogRu"]     = mj.get("changelogRu") ? mj.get("changelogRu")->asString() : "";
         resp["changelogEn"]     = mj.get("changelogEn") ? mj.get("changelogEn")->asString() : "";
         SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
@@ -9061,7 +10358,37 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         return;
     }
 
-    // ---- POST /api/updater/apply (Download OTA ZIP, verify hardware CNG SHA-256, stage atomic updater script!) ----
+    // ---- GET /api/updater/last-result (Show post-restart OTA success or auto-rollback result once) ----
+    if (path == "/api/updater/last-result" && method == "GET") {
+        std::wstring resFile = workspaceRoot_ + L"\\update_staging\\last_ota_result.json";
+        std::string raw;
+        if (!ReadUtf8File(resFile, raw) || raw.empty()) {
+            SendHttpResponse(s, 200, "application/json", "{\"present\":false}");
+            closesocket(s);
+            return;
+        }
+        JsonValue j; std::string jErr;
+        if (!ParseJson(raw, j, jErr) || !j.isObject()) {
+            DeleteFileW(ToLongPathW(resFile).c_str());
+            SendHttpResponse(s, 200, "application/json", "{\"present\":false}");
+            closesocket(s);
+            return;
+        }
+        if (query["ack"] != "0") {
+            DeleteFileW(ToLongPathW(resFile).c_str());
+        }
+        JsonValue::Object resp;
+        resp["present"]    = true;
+        resp["ok"]         = j.get("ok") && j.get("ok")->asBool();
+        resp["rolledBack"] = j.get("rolledBack") && j.get("rolledBack")->asBool();
+        resp["version"]    = j.get("version") ? j.get("version")->asString() : "";
+        resp["error"]      = j.get("error") ? j.get("error")->asString() : "";
+        SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
+        closesocket(s);
+        return;
+    }
+
+    // ---- POST /api/updater/apply (Verify CNG ECDSA P-256 manifest signature + SHA-256, block if game running, stage atomic rollback updater!) ----
     if (path == "/api/updater/apply" && method == "POST") {
         JsonValue jb; std::string err;
         if (!ParseJson(body, jb, err) || !jb.isObject()) {
@@ -9072,10 +10399,48 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string dlUrl   = jb.get("downloadUrl") ? jb.get("downloadUrl")->asString() : "";
         std::string expSha  = jb.get("sha256")      ? jb.get("sha256")->asString()      : "";
         std::string ver     = jb.get("version")     ? jb.get("version")->asString()     : "";
+        std::string channel = (jb.get("channel") && !jb.get("channel")->asString().empty())
+                            ? jb.get("channel")->asString()
+                            : std::string(STRATUM_OTA_CHANNEL);
+        uint64_t expSize    = jb.get("sizeBytes") ? jb.get("sizeBytes")->asUint64(0) : 0;
+        std::string sigHex  = jb.get("signature") ? jb.get("signature")->asString() : "";
         bool dryRun         = jb.get("dryRun") && jb.get("dryRun")->asBool();
+        bool reqSigExplicit = jb.get("requireSignature") && jb.get("requireSignature")->asBool();
 
-        if ((dlUrl.rfind("https://", 0) != 0 && dlUrl.rfind("http://127.0.0.1", 0) != 0) || expSha.size() != 64) {
+        bool isLocalhost = (dlUrl.rfind("http://127.0.0.1", 0) == 0);
+        if ((dlUrl.rfind("https://", 0) != 0 && !isLocalhost) || expSha.size() != 64) {
             SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"invalid_ota_manifest\"}");
+            closesocket(s);
+            return;
+        }
+
+        // Security Gate 1: Refuse OTA while a game or StratumRun.exe is alive (prevents locked StratumVFS_x64.dll mixed-version state!)
+        if (!dryRun) {
+            DWORD gPid = 0, runPid = 0;
+            uint64_t gRam = 0;
+            std::string gExe;
+            bool launchAct = false;
+            {
+                std::lock_guard<std::mutex> lk(g_tel.mu);
+                launchAct = g_tel.launchActive;
+            }
+            if (launchAct || PollRunningGameProcess(gPid, gRam, gExe) || IsStratumRunProcessAlive(runPid)) {
+                JsonValue::Object er;
+                er["ok"]         = false;
+                er["error"]      = "game_running_close_before_update";
+                er["runningExe"] = !gExe.empty() ? gExe : (runPid ? "StratumRun.exe" : "game");
+                SendHttpResponse(s, 409, "application/json", SerializeJson(er, 0));
+                closesocket(s);
+                return;
+            }
+        }
+
+        // Security Gate 2: Mandatory hardware CNG ECDSA P-256 manifest signature verification for all HTTPS OTA updates
+        // (also enforced on localhost whenever signature or requireSignature is passed).
+        bool mustVerifySig = (!isLocalhost) || reqSigExplicit || !sigHex.empty();
+        if (mustVerifySig && !VerifyOtaManifestSignature(ver, channel, expSha, expSize, dlUrl, sigHex)) {
+            RecordAppError("ota", "invalid_ota_signature for v" + ver + " (" + dlUrl + ")");
+            SendHttpResponse(s, 403, "application/json", "{\"ok\":false,\"error\":\"invalid_ota_signature\"}");
             closesocket(s);
             return;
         }
@@ -9174,16 +10539,27 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             std::wstring binDir = ParentDirW(selfExe);
             DWORD myPid = GetCurrentProcessId();
 
-            // Write atomic update script that preserves profiles\, cas_cache\, stratum.*.json!
+            // Write atomic update script with strict error checks, automatic rollback from rollback_prev,
+            // and post-restart status reporting (preserves profiles\, cas_cache\, stratum.*.json!).
             std::wstring cmdPath = stageDir + L"\\apply_update.cmd";
+            std::string safeVer;
+            for (char c : ver) {
+                if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_') {
+                    safeVer.push_back(c);
+                }
+            }
+            if (safeVer.empty()) safeVer = "unknown";
+
             std::ostringstream sc;
             sc << "@echo off\r\n"
                << "setlocal enableextensions\r\n"
                << "set \"PID=" << myPid << "\"\r\n"
+               << "set \"VER=" << safeVer << "\"\r\n"
                << "set \"SRC=" << WideToUtf8(extDir) << "\"\r\n"
                << "set \"BIN=" << WideToUtf8(binDir) << "\"\r\n"
                << "set \"WS=" << WideToUtf8(ws) << "\"\r\n"
                << "set \"BAK=%WS%\\rollback_prev\"\r\n"
+               << "set \"RES=%WS%\\update_staging\\last_ota_result.json\"\r\n"
                << "for /L %%i in (1,1,40) do (\r\n"
                << "  tasklist /FI \"PID eq %PID%\" 2>NUL | find /I \"%PID%\" >NUL\r\n"
                << "  if errorlevel 1 goto :apply\r\n"
@@ -9192,14 +10568,38 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                << ":apply\r\n"
                << "if not exist \"%BAK%\" mkdir \"%BAK%\"\r\n"
                << "for %%F in (StratumUI.exe StratumVFS_x64.dll StratumRun.exe StratumPack.exe WebView2Loader.dll) do (\r\n"
-               << "  if exist \"%BIN%\\%%F\" copy /Y \"%BIN%\\%%F\" \"%BAK%\\%%F\" >NUL\r\n"
-               << "  if exist \"%SRC%\\%%F\" copy /Y \"%SRC%\\%%F\" \"%BIN%\\%%F\" >NUL\r\n"
+               << "  if exist \"%BIN%\\%%F\" (\r\n"
+               << "    copy /Y \"%BIN%\\%%F\" \"%BAK%\\%%F\" >NUL\r\n"
+               << "    if errorlevel 1 goto :rollback\r\n"
+               << "  )\r\n"
                << ")\r\n"
-               << "if exist \"%SRC%\\ui\\web\" xcopy /E /I /Y \"%SRC%\\ui\\web\" \"%WS%\\ui\\web\" >NUL\r\n"
-               << "if exist \"%SRC%\\engines\\catalog.json\" copy /Y \"%SRC%\\engines\\catalog.json\" \"%WS%\\engines\\catalog.json\" >NUL\r\n"
+               << "for %%F in (StratumUI.exe StratumVFS_x64.dll StratumRun.exe StratumPack.exe WebView2Loader.dll) do (\r\n"
+               << "  if exist \"%SRC%\\%%F\" (\r\n"
+               << "    copy /Y \"%SRC%\\%%F\" \"%BIN%\\%%F\" >NUL\r\n"
+               << "    if errorlevel 1 goto :rollback\r\n"
+               << "  )\r\n"
+               << ")\r\n"
+               << "if exist \"%SRC%\\ui\\web\" (\r\n"
+               << "  xcopy /E /I /Y \"%SRC%\\ui\\web\" \"%WS%\\ui\\web\" >NUL\r\n"
+               << "  if errorlevel 1 goto :rollback\r\n"
+               << ")\r\n"
+               << "if exist \"%SRC%\\engines\\catalog.json\" (\r\n"
+               << "  copy /Y \"%SRC%\\engines\\catalog.json\" \"%WS%\\engines\\catalog.json\" >NUL\r\n"
+               << "  if errorlevel 1 goto :rollback\r\n"
+               << ")\r\n"
                << "if exist \"%SRC%\\README.md\" copy /Y \"%SRC%\\README.md\" \"%WS%\\README.md\" >NUL\r\n"
                << "if exist \"%SRC%\\CHANGELOG.md\" copy /Y \"%SRC%\\CHANGELOG.md\" \"%WS%\\CHANGELOG.md\" >NUL\r\n"
+               << "if exist \"%SRC%\\VERSION.txt\" copy /Y \"%SRC%\\VERSION.txt\" \"%WS%\\VERSION.txt\" >NUL\r\n"
+               << "echo {\"ok\":true,\"rolledBack\":false,\"version\":\"%VER%\",\"error\":\"\"} > \"%RES%\"\r\n"
                << "start \"\" \"%BIN%\\StratumUI.exe\"\r\n"
+               << "goto :done\r\n"
+               << ":rollback\r\n"
+               << "for %%F in (StratumUI.exe StratumVFS_x64.dll StratumRun.exe StratumPack.exe WebView2Loader.dll) do (\r\n"
+               << "  if exist \"%BAK%\\%%F\" copy /Y \"%BAK%\\%%F\" \"%BIN%\\%%F\" >NUL\r\n"
+               << ")\r\n"
+               << "echo {\"ok\":false,\"rolledBack\":true,\"version\":\"%VER%\",\"error\":\"file_locked_rolled_back\"} > \"%RES%\"\r\n"
+               << "start \"\" \"%BIN%\\StratumUI.exe\"\r\n"
+               << ":done\r\n"
                << "endlocal\r\n";
             if (!WriteUtf8File(cmdPath, sc.str())) {
                 failOta("stage_script_write_failed");
@@ -9440,9 +10840,9 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
                     g_turboJob.phase = ph;
                 },
                 &g_turboJob.cancel);
+            InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
             {
                 std::lock_guard<std::mutex> lk(g_tel.mu);
-                g_tel.scanCache.erase(pi.id);
                 g_tel.launchDoctorStamp.erase(pi.id);
             }
             std::lock_guard<std::mutex> lk(g_turboJob.mu);
@@ -9487,9 +10887,9 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             }
         }
         bool cleared = stratum::engines::ClearTurboArchivePack(pi.profileDir, pi.profilePath, pi.dataDir);
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
         {
             std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
             g_tel.launchDoctorStamp.erase(pi.id);
         }
         auto tSt = stratum::engines::InspectTurboArchiveStatus(pi.profileDir, pi.profilePath, pi.dataDir, pi.engineId, false);
@@ -9559,10 +10959,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         if (!r.ok && !r.error.empty()) {
             RecordAppError("doctor", r.error + " (profile=" + pi.slug + ")");
         }
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
         JsonValue::Object resp;
         resp["ok"]                 = r.ok;
         resp["profileId"]          = pi.id;
@@ -9594,10 +10991,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             return;
         }
         bool ok = stratum::engines::ResetEngineDoctorBa2Fixes(pi.profileDir, pi.profilePath, pi.dataDir);
-        {
-            std::lock_guard<std::mutex> lk(g_tel.mu);
-            g_tel.scanCache.erase(pi.id);
-        }
+        InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
         auto lim = stratum::engines::InspectEngineLimits(pi.profileDir, pi.profilePath, pi.dataDir, pi.engineId);
         JsonValue::Object resp;
         resp["ok"]        = ok;
