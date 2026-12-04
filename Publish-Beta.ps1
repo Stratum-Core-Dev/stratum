@@ -136,7 +136,7 @@ $latestObj = [ordered]@{
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
     changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Gamer-Mods.ru UI Render Hotfix: fixes ReferenceError (esc -> escHtml) in renderGmMatches() that prevented instant Gamer-Mods.ru matches from displaying in the Translations UI."
+    changelogEn    = "STRATUM v$version ($Channel) — Clean Translations UI: removes the experimental external Gamer-Mods.ru panel (since most host links redirect to Google Drive/Yandex Disk gated outside WebView), keeping the 1-click sequential Batch Direct External Downloader for Nexus Collections & clean 8-language Nexus Translations tab."
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

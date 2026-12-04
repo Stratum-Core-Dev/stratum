@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>STRATUM — Virtual Strata Engine</title>
   <link rel="icon" type="image/x-icon" href="/assets/stratum.ico" />
-  <link rel="stylesheet" href="/styles.css?v=165" />
+  <link rel="stylesheet" href="/styles.css?v=166" />
 </head>
 <body class="mat-carbon">
   <!-- Milled Basalt Titanium Outer Monolith Chassis -->
@@ -905,7 +905,6 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
                   <option value="ja">日本語 (JA)</option>
                 </select>
                 <button class="action-btn cyan small" id="btnTransScan" data-i18n="trans.btn.scan">🔍 Найти переводы</button>
-                <button class="action-btn violet small" id="btnTransGamerMods" data-i18n="gm.btn.open">🇷🇺 Gamer-Mods.ru</button>
                 <button class="action-btn ghost small" id="btnTransRefresh" data-i18n-title="trans.btn.refreshTip" title="Обновить индекс с Nexus без кэша">↻</button>
                 <button class="action-btn amber small" id="btnTransClear" data-i18n="trans.btn.clear">🗑 Убрать слой переводов</button>
               </div>
@@ -913,33 +912,6 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
 
             <div class="trans-info-bar" data-i18n="trans.infoBar">
               Переводы скачиваются напрямую с Nexus Mods и подключаются отдельным верхним VFS-слоем (mods_translations) поверх сборки. Оригинальные файлы коллекции не меняются, устаревшие ESP без мастеров автоматически изолируются.
-            </div>
-
-            <!-- Gamer-Mods.ru Russian Translation Search & Built-in Browser Panel -->
-            <div class="nexus-step-card gm-panel-card hidden" id="gmPanelCard">
-              <div class="nexus-step-head">
-                <span class="nexus-step-num gm-badge-num">GM</span>
-                <strong data-i18n="gm.title">Поиск русификаторов на Gamer-Mods.ru</strong>
-                <span class="nexus-acc-pill" id="gmCatBadge">/load/</span>
-                <button class="drawer-close" style="margin-left:auto" id="btnGmClose" aria-label="Close">✕</button>
-              </div>
-              <p class="nexus-step-desc" id="gmHintLine" data-i18n="gm.hint">Войди один раз в свой аккаунт gamer-mods.ru во встроенном браузере STRATUM — скачанные архивы сами перехватятся в translations_dl\ и подключатся в mods_translations\ru\.</p>
-              <div class="nexus-row gm-controls-row">
-                <input type="text" class="search-input" style="flex:1;min-width:180px;width:auto" id="gmSearchInput" data-i18n-placeholder="gm.searchPlaceholder" placeholder="Название мода (например, Sim Settlements 2)..." />
-                <button class="action-btn cyan small" id="btnGmSearchManual" data-i18n="gm.btn.search">🔍 Искать</button>
-                <button class="action-btn violet small" id="btnGmAutoScan" data-i18n="gm.btn.autoScan">✨ Автопоиск по сборке</button>
-                <button class="action-btn rose small hidden" id="btnGmStopScan" data-i18n="gm.btn.stopScan">✕ Стоп</button>
-                <button class="action-btn gold small" id="btnGmLoginSite" data-i18n="gm.btn.loginSite">🔑 Войти / Открыть сайт</button>
-                <button class="action-btn ghost small" id="btnGmOpenDir" data-i18n="gm.btn.openDir">📂 Папка</button>
-              </div>
-              <div class="nexus-row gm-actions-row">
-                <span class="gm-status-line" id="gmStatusLine" data-i18n="gm.status.idle">Введи название мода или нажми «Автопоиск по сборке» (используется 24ч локальный кэш).</span>
-                <div class="gm-actions-right">
-                  <button class="action-btn cyan small" id="btnGmOpenBrowser" disabled data-i18n="gm.btn.openBrowserZero">🌐 Открыть в браузере (0)</button>
-                  <button class="action-btn emerald small" id="btnGmApplyPending" disabled data-i18n="gm.btn.applyZero">⚙ Подключить скачанные (0)</button>
-                </div>
-              </div>
-              <div class="gm-list hidden" id="gmMatchesList"></div>
             </div>
 
             <!-- Live Download / Mount Progress Card -->
@@ -2242,7 +2214,7 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/i18n.js?v=165"></script>
-  <script src="/app.js?v=165"></script>
+  <script src="/i18n.js?v=166"></script>
+  <script src="/app.js?v=166"></script>
 </body>
 </html>
