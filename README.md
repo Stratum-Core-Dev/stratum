@@ -45,7 +45,9 @@ I believe in **radical honesty** about what has already been live-tested in real
 Full hardware specifications, measurement methodology, cold vs warm cache / antivirus analysis, and reproducible synthetic benchmark instructions (`tests/Run-StratumTests.ps1`) are documented in **[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)**.
 
 Summary from live tests on Windows 11 (`Ryzen 5 7500F` / `RTX 4070` / `32 GB RAM` / `NVMe`, `2026-12-03` – `2026-12-04`):
-- **Skyrim SE (`4,007` mods / `1,071` plugins / `214,078` files / `295 GB`, ZERO antivirus exclusions):** **`1:01`** with Windows Defender **ON** == **`1:01`** with AV **OFF** (`0.0 s` antivirus stall, down from `1:40` before Turbo VFS v3!), `20,645` learned `boot_hotset.idx` files prewarmed in parallel, `0.955 s` total `vfsLogicMs` across `585,493` intercepted NT syscalls (`200,405` SHM v3 RAM attribute hits); warm launch **`0:59.04`** (`10.66 s` to game window vs `20.44 s` MO2 USVFS).
+- **Skyrim SE (`4,007` mods / `1,071` plugins / `214,078` files / `295 GB`, ZERO antivirus exclusions):**
+  - **`0:49` (`49 s`)** to Main Menu on `v1.5.0-beta` (Turbo VFS v3.1, Windows Defender **100% ON**, `15,751` trained `boot_hotset.idx` files prewarmed in **`78 ms`** across 16 threads) — **`−51 s` faster than `1:40` before Turbo VFS v3 and `−28 s` faster than MO2 USVFS (`1:17`)!**
+  - Verified **`0.0 s` antivirus penalty** (`1:01` Defender ON == `1:01` AV OFF on cold trained boot; `0.955 s` total `vfsLogicMs` across `585,493` intercepted NT syscalls, `200,405` SHM v3 RAM hits).
 - **Fallout 4 (`1,276` mods / `1,032` plugins / `161` F4SE DLLs / `162,602` files / `318 GB`):** `StratumVFS_x64.dll` overhead (`vfsLogicMs`) measured at **`0.84–0.94 s`** across `231,181` intercepted NT syscalls (`112,237` resolved in RAM via zero-syscall negative cache); **`1:01`** total launch without synchronous loose-file AV scanning.
 
 ---
