@@ -249,7 +249,7 @@ try {
             },
             @{
                 name = "AAF_V1-8-1"
-                source = @{ kind = "external"; bundled = $false; downloadMode = "browse"; url = "https://discord.com/invite/M3dNYeZNPk"; expectedFilename = "AAF_V1-8-1" }
+                source = @{ kind = "external"; bundled = $false; downloadMode = "browse"; url = "https://example.invalid/aaf-mod-page"; expectedFilename = "AAF_V1-8-1" }
                 install = @{
                     installerType = "fomod"
                     fomodSelections = @(
@@ -364,7 +364,7 @@ layer=$profNo\mods\PluginMod
         startIndex = 0
         items = @(
             @{ name = "CompanionIvy6.1"; expectedFilename = "CompanionIvy6.1"; url = "https://www.loverslab.com/files/file/11260-meet-companion-ivy/"; instructions = "Download CompanionIvy6.1" },
-            @{ name = "AAF_V1-8-1"; expectedFilename = "AAF_V1-8-1.7z"; url = "https://discord.com/invite/M3dNYeZNPk"; instructions = "Download AAF from Discord" },
+            @{ name = "AAF_V1-8-1"; expectedFilename = "AAF_V1-8-1.7z"; url = "https://example.invalid/aaf-mod-page"; instructions = "Download AAF from the mod page" },
             @{ name = "MoreHairstyles-Beards"; expectedFilename = "MoreHairstyles-Beards.rar"; url = "https://fo4-mischairstyle.tumblr.com/post/139169515871/mischairstyle16-download-47-new-hairs-for-male"; instructions = "Take SECOND link" }
         )
     } | ConvertTo-Json -Depth 6
@@ -493,9 +493,9 @@ layer=$profNo\mods\PluginMod
     Assert-True ($guardCode -eq 409 -and $guardErr -eq "se_missing" -and $guardJson.seName -eq "F4SE") `
         "T5: Pre-Launch Guard blocked launch without F4SE cleanly (HTTP $guardCode, error=$guardErr, seName=$($guardJson.seName) — never opens Fallout4Launcher.exe!)"
 
-    # ---- T6: 8-Language Localization & Live Switcher Verification ----
+    # ---- T6: 9-Language Localization & Live Switcher Verification ----
     $locFiles = Get-ChildItem "$ws\ui\web\locales\*.json"
-    $allLocOk = ($locFiles.Count -eq 8)
+    $allLocOk = ($locFiles.Count -ge 9)
     foreach ($lf in $locFiles) {
         $lj = Get-Content $lf.FullName -Raw | ConvertFrom-Json
         $st = if ($lj.strings) { $lj.strings } else { $lj }
@@ -503,7 +503,7 @@ layer=$profNo\mods\PluginMod
     }
     $appJs = [IO.File]::ReadAllText("$ws\ui\web\app.js")
     $i18nOk = $allLocOk -and ($appJs -match 'localizePreflightIssue') -and ($appJs -match 'btnExtOpenBrowser') -and ($appJs -match '/api/browser/open')
-    Assert-True $i18nOk "T6: All 8 locale packs have new quarantine keys + app.js live language re-render & embedded browser wired cleanly"
+    Assert-True $i18nOk "T6: All $($locFiles.Count) locale packs have new quarantine keys + app.js live language re-render & embedded browser wired cleanly"
 
     # ---- T7: 4-Module Pre-Flight Engine Doctor E2E Verification (GNRL zlib Offload + DX10 Zero-Copy Merge + VFS Whiteout/MaxStdIO + Safe Auto-ESL) ----
     function ConvertTo-ZlibStream([byte[]]$rawBytes) {

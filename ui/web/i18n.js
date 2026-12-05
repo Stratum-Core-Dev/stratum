@@ -3,7 +3,7 @@
   // Decouples all UI strings from backend domain data and dynamically loads JSON bundles from /locales/
   const i18n = {
     catalog: [],
-    currentCode: 'ru',
+    currentCode: 'en',
     fallbackDict: {},
     activeDict: {},
     listeners: [],
@@ -24,7 +24,7 @@
 
       // Always preload English as canonical fallback so missing keys in community packs never break UI
       this.fallbackDict = await this._fetchBundle('en');
-      const target = preferredLang || 'ru';
+      const target = preferredLang || 'en';
       await this.setLanguage(target, true);
     },
 

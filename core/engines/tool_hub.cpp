@@ -124,10 +124,35 @@ struct HttpFetchRes {
     bool ok = false;
     int statusCode = 0;
     std::string body;
+    std::string finalUrl;
     std::string error;
 };
 
-HttpFetchRes WinHttpFetch(const std::string& url, const std::wstring& outFilePath, int maxRedirects = 6) {
+std::string UrlDecodeBasic(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '%' && i + 2 < s.size()) {
+            auto hexVal = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
+            };
+            int h1 = hexVal(s[i + 1]), h2 = hexVal(s[i + 2]);
+            if (h1 >= 0 && h2 >= 0) {
+                out.push_back(static_cast<char>((h1 << 4) | h2));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(s[i]);
+    }
+    return out;
+}
+
+HttpFetchRes WinHttpFetch(const std::string& url, const std::wstring& outFilePath, int maxRedirects = 6,
+                          const wchar_t* acceptHeader = L"Accept: application/vnd.github+json\r\n") {
     HttpFetchRes res;
     std::string curUrl = url;
 
@@ -169,7 +194,9 @@ HttpFetchRes WinHttpFetch(const std::string& url, const std::wstring& outFilePat
         // Disable automatic redirects so we handle GitHub -> S3/CDN redirects cleanly even across HTTP/HTTPS in tests
         DWORD redirPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
         WinHttpSetOption(hReq, WINHTTP_OPTION_REDIRECT_POLICY, &redirPolicy, sizeof(redirPolicy));
-        WinHttpAddRequestHeaders(hReq, L"Accept: application/vnd.github+json\r\n", static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD);
+        if (acceptHeader && acceptHeader[0]) {
+            WinHttpAddRequestHeaders(hReq, acceptHeader, static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD);
+        }
 
         bool sent = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) != FALSE;
         bool recvd = sent && (WinHttpReceiveResponse(hReq, nullptr) != FALSE);
@@ -190,11 +217,16 @@ HttpFetchRes WinHttpFetch(const std::string& url, const std::wstring& outFilePat
             wchar_t loc[2048]{};
             DWORD locSz = sizeof(loc);
             if (WinHttpQueryHeaders(hReq, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, loc, &locSz, WINHTTP_NO_HEADER_INDEX)) {
-                curUrl = WideToUtf8(loc);
+                std::string nextUrl = WideToUtf8(loc);
+                if (!nextUrl.empty() && nextUrl[0] == '/') {
+                    nextUrl = (isHttps ? std::string("https://") : std::string("http://")) + WideToUtf8(hostBuf) + nextUrl;
+                }
+                curUrl = std::move(nextUrl);
                 WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
                 continue;
             }
         }
+        res.finalUrl = curUrl;
 
         if (status < 200 || status >= 300) {
             WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
@@ -488,27 +520,74 @@ ToolHubInstallResult InstallToolFromHub(const std::wstring& workspaceRoot,
         return true;
     };
 
+    struct ReleaseAssetItem {
+        std::string name;
+        std::string url;
+    };
+    std::string tag = "latest";
+    std::vector<ReleaseAssetItem> assetList;
+
     auto metaFetch = WinHttpFetch(relUrl, L"");
-    if (!metaFetch.ok) {
-        if (tryLocalProfileFallback("github_unavailable")) return res;
-        res.error = "github_release_fetch_failed:" + metaFetch.error;
-        return res;
+    if (metaFetch.ok) {
+        JsonValue rj;
+        std::string perr;
+        if (ParseJson(metaFetch.body, rj, perr) && rj.isObject()) {
+            if (rj.get("tag_name")) tag = rj.get("tag_name")->asString();
+            if (const JsonValue* assets = rj.get("assets"); assets && assets->isArray()) {
+                for (const auto& a : assets->asArray()) {
+                    if (!a.isObject()) continue;
+                    std::string nm = a.get("name")                 ? a.get("name")->asString()                 : "";
+                    std::string dl = a.get("browser_download_url") ? a.get("browser_download_url")->asString() : "";
+                    if (!nm.empty() && !dl.empty()) assetList.push_back({ nm, dl });
+                }
+            }
+        }
     }
 
-    JsonValue rj;
-    std::string perr;
-    if (!ParseJson(metaFetch.body, rj, perr) || !rj.isObject()) {
-        if (tryLocalProfileFallback("invalid_release_json")) return res;
-        res.error = "invalid_release_json";
-        return res;
+    // Fallback when api.github.com hits shared-VPN IP rate limit (HTTP 403/429) or API block:
+    // Resolve latest release tag & assets directly from github.com web HTML (no 60 req/hr API rate limit!)
+    if (assetList.empty() && overrideApiBase.empty() && (!metaFetch.ok || metaFetch.statusCode == 403 || metaFetch.statusCode == 429)) {
+        const wchar_t* htmlAccept = L"Accept: text/html,application/xhtml+xml,*/*\r\n";
+        std::string webLatestUrl = "https://github.com/" + found->githubRepo + "/releases/latest";
+        auto webLatest = WinHttpFetch(webLatestUrl, L"", 6, htmlAccept);
+        std::string resolvedTag;
+        if (webLatest.ok && !webLatest.finalUrl.empty()) {
+            size_t tpos = webLatest.finalUrl.find("/releases/tag/");
+            if (tpos != std::string::npos) {
+                resolvedTag = webLatest.finalUrl.substr(tpos + 14);
+                size_t qpos = resolvedTag.find_first_of("?#");
+                if (qpos != std::string::npos) resolvedTag.resize(qpos);
+            }
+        }
+        if (!resolvedTag.empty()) {
+            tag = resolvedTag;
+            std::string expUrl = "https://github.com/" + found->githubRepo + "/releases/expanded_assets/" + resolvedTag;
+            auto expFetch = WinHttpFetch(expUrl, L"", 6, htmlAccept);
+            const std::string& htmlSrc = (expFetch.ok && !expFetch.body.empty()) ? expFetch.body : webLatest.body;
+            std::string needle = "/releases/download/";
+            size_t scan = 0;
+            while ((scan = htmlSrc.find("href=\"", scan)) != std::string::npos) {
+                scan += 6;
+                size_t endQ = htmlSrc.find('"', scan);
+                if (endQ == std::string::npos) break;
+                std::string href = htmlSrc.substr(scan, endQ - scan);
+                scan = endQ + 1;
+                if (href.find(needle) == std::string::npos) continue;
+                std::string fullDl = (!href.empty() && href[0] == '/') ? ("https://github.com" + href) : href;
+                size_t slash = href.find_last_of('/');
+                if (slash == std::string::npos || slash + 1 >= href.size()) continue;
+                std::string nm = UrlDecodeBasic(href.substr(slash + 1));
+                size_t qp = nm.find_first_of("?#");
+                if (qp != std::string::npos) nm.resize(qp);
+                if (!nm.empty()) assetList.push_back({ nm, fullDl });
+            }
+        }
     }
-    std::string tag = rj.get("tag_name") ? rj.get("tag_name")->asString() : "latest";
+
     res.version = tag;
-
-    const JsonValue* assets = rj.get("assets");
-    if (!assets || !assets->isArray() || assets->asArray().empty()) {
-        if (tryLocalProfileFallback("github_source_only_release")) return res;
-        res.error = "no_release_assets";
+    if (assetList.empty()) {
+        if (tryLocalProfileFallback(!metaFetch.ok ? "github_unavailable" : "github_source_only_release")) return res;
+        res.error = !metaFetch.ok ? ("github_release_fetch_failed:" + metaFetch.error) : "no_release_assets";
         return res;
     }
 
@@ -516,10 +595,9 @@ ToolHubInstallResult InstallToolFromHub(const std::wstring& workspaceRoot,
     const bool has7z = !Find7ZipExeW(workspaceRoot).empty();
     std::string chosenName, chosenUrl;
     int bestScore = -1;
-    for (const auto& a : assets->asArray()) {
-        if (!a.isObject()) continue;
-        std::string nm  = a.get("name")                 ? a.get("name")->asString()                 : "";
-        std::string dl  = a.get("browser_download_url") ? a.get("browser_download_url")->asString() : "";
+    for (const auto& a : assetList) {
+        const std::string& nm = a.name;
+        const std::string& dl = a.url;
         if (nm.empty() || dl.empty()) continue;
         std::string low = ToLowA(nm);
         if (!MatchesAssetFilter(low, found->assetMatch)) continue;
@@ -544,7 +622,7 @@ ToolHubInstallResult InstallToolFromHub(const std::wstring& workspaceRoot,
     res.assetName = chosenName;
 
     std::wstring cacheFile = workspaceRoot + L"\\cache\\toolhub\\" + Utf8ToWide(found->id + "_" + SanitizeFolderName(chosenName));
-    auto dlFetch = WinHttpFetch(chosenUrl, cacheFile);
+    auto dlFetch = WinHttpFetch(chosenUrl, cacheFile, 6, L"Accept: */*\r\n");
     if (!dlFetch.ok) {
         res.error = "asset_download_failed:" + dlFetch.error;
         return res;

@@ -36,7 +36,7 @@ foreach ($wf in $webFiles) {
 }
 Assert-T161 ($forbiddenHits.Count -eq 0) "T1b: Zero external Unsplash/GoogleFonts/foreign-Discord/removed-GM refs in ui/web (hits=$($forbiddenHits.Count))"
 
-$langs = @('en', 'ru', 'de', 'es', 'fr', 'ja', 'pl', 'zh-CN')
+$langs = @('en', 'ru', 'de', 'es', 'fr', 'it', 'ja', 'pl', 'zh-CN')
 $locMaps = @{}
 $parseOk = $true
 foreach ($lg in $langs) {
@@ -48,13 +48,13 @@ foreach ($lg in $langs) {
         $parseOk = $false
     }
 }
-Assert-T161 $parseOk "T1c: All 8 locale JSON files parse cleanly"
+Assert-T161 $parseOk "T1c: All 9 locale JSON files parse cleanly"
 $baseCnt = if ($locMaps.ContainsKey('en')) { $locMaps['en'].Count } else { 0 }
 $allEqual = ($baseCnt -ge 840)
 foreach ($lg in $langs) {
     if (-not $locMaps.ContainsKey($lg) -or $locMaps[$lg].Count -ne $baseCnt) { $allEqual = $false }
 }
-Assert-T161 $allEqual "T1d: 100% key parity across all 8 locales (keys=$baseCnt each)"
+Assert-T161 $allEqual "T1d: 100% key parity across all 9 locales (keys=$baseCnt each)"
 
 # T2: Required Batch Direct DOM IDs & clean Translations panel
 $html = [IO.File]::ReadAllText("$root\ui\web\index.html", [Text.UTF8Encoding]::new($false))

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>STRATUM — Virtual Strata Engine</title>
   <link rel="icon" type="image/x-icon" href="/assets/stratum.ico" />
-  <link rel="stylesheet" href="/styles.css?v=172" />
+  <link rel="stylesheet" href="/styles.css?v=175" />
 </head>
 <body class="mat-carbon">
   <!-- Milled Basalt Titanium Outer Monolith Chassis -->
@@ -508,7 +508,7 @@
               <div class="player-storage-bar hidden" id="playerStorageBar">
                 <span class="storage-ic">💾</span>
                 <div class="storage-info">
-                  <div class="storage-title" id="playerStorageTitle">Диск профиля: расчёт...</div>
+                  <div class="storage-title" id="playerStorageTitle">Profile Storage: calculating...</div>
                   <div class="storage-sub" id="playerStorageSub"></div>
                 </div>
                 <div class="storage-actions">
@@ -525,17 +525,17 @@
                   <div class="ext-head-left">
                     <span class="ext-ic">🧩</span>
                     <div>
-                      <div class="ext-title" id="playerExtTitle">Внешние моды сборки (не с Nexus)</div>
+                      <div class="ext-title" id="playerExtTitle">External Collection Mods (Non-Nexus)</div>
                       <div class="ext-sub" id="playerExtSub"></div>
                     </div>
                   </div>
                   <div class="ext-head-actions">
-                    <button class="action-btn cyan small hidden" id="btnExtDownloadAllDirect" data-i18n="ext.dlAll">⬇ Скачать все прямые</button>
-                    <button class="action-btn rose small hidden" id="btnExtStopDirect" data-i18n="ext.dlStop">✕ Стоп</button>
-                    <button class="action-btn amber small hidden" id="btnExtOpenBrowser">🌐 Скачать в браузере STRATUM</button>
-                    <button class="action-btn cyan small" id="btnExtOpenManualDir">📂 Папка manual_mods</button>
-                    <button class="action-btn emerald small" id="btnExtApplyManual">⚙ Подхватить и настроить</button>
-                    <button class="action-btn ghost small" id="btnExtToggleList">▾ Список</button>
+                    <button class="action-btn cyan small hidden" id="btnExtDownloadAllDirect" data-i18n="ext.dlAll">⬇ Download all direct</button>
+                    <button class="action-btn rose small hidden" id="btnExtStopDirect" data-i18n="ext.dlStop">✕ Stop</button>
+                    <button class="action-btn amber small hidden" id="btnExtOpenBrowser">🌐 Download in STRATUM Browser</button>
+                    <button class="action-btn cyan small" id="btnExtOpenManualDir">📂 manual_mods</button>
+                    <button class="action-btn emerald small" id="btnExtApplyManual">⚙ Detect &amp; Apply</button>
+                    <button class="action-btn ghost small" id="btnExtToggleList">▾ List</button>
                   </div>
                 </div>
                 <div class="ext-direct-prog hidden" id="extDirectProg"></div>
@@ -829,7 +829,7 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
                   <button class="action-btn amber small" style="margin-left:auto" id="btnNexusCancel" data-i18n="nexus.btn.cancel">Отмена</button>
                 </div>
                 <div class="nexus-bar-wrap"><div class="nexus-bar-fill" id="nexusBarFill" style="width:0%"></div></div>
-                <div class="nexus-prog-meta" id="nexusProgMeta">Подготовка...</div>
+                <div class="nexus-prog-meta" id="nexusProgMeta">Preparing...</div>
                 <div class="nexus-prog-errors hidden" id="nexusProgErrors"></div>
                 <div class="nexus-row hidden" id="nexusDoneRow">
                   <button class="action-btn cyan" id="btnNexusOpenInstalled" data-i18n="nexus.btn.openInstalled">▶ Открыть установленную коллекцию и играть</button>
@@ -903,6 +903,7 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
                   <option value="pl">Polski (PL)</option>
                   <option value="fr">Français (FR)</option>
                   <option value="es">Español (ES)</option>
+                  <option value="it">Italiano (IT)</option>
                   <option value="zh-CN">中文 (ZH-CN)</option>
                   <option value="ja">日本語 (JA)</option>
                 </select>
@@ -924,7 +925,7 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
                 <button class="action-btn amber small" style="margin-left:auto" id="btnTransCancel" data-i18n="nexus.btn.cancel">Отмена</button>
               </div>
               <div class="nexus-bar-wrap"><div class="nexus-bar-fill" id="transBarFill" style="width:0%"></div></div>
-              <div class="nexus-prog-meta" id="transProgMeta">Подготовка...</div>
+              <div class="nexus-prog-meta" id="transProgMeta">Preparing...</div>
               <div class="trans-warn-box hidden" id="transProgWarnings"></div>
               <div class="nexus-prog-errors hidden" id="transProgErrors"></div>
             </div>
@@ -2315,7 +2316,7 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/i18n.js?v=172"></script>
-  <script src="/app.js?v=172"></script>
+  <script src="/i18n.js?v=175"></script>
+  <script src="/app.js?v=175"></script>
 </body>
 </html>

@@ -1,0 +1,138 @@
+name: STRATUM Windows x64 CI & Signing Pipeline
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    env:
+      LLVM_MINGW_TAG: "20241217"
+      LLVM_MINGW_ARCHIVE: "llvm-mingw-20241217-ucrt-x86_64.zip"
+      WEBVIEW2_VER: "1.0.2903.40"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache llvm-mingw & WebView2 SDK
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools/llvm-mingw
+            tools/webview2
+          key: stratum-win64-deps-${{ env.LLVM_MINGW_TAG }}-${{ env.WEBVIEW2_VER }}
+
+      - name: Fetch llvm-mingw & WebView2 SDK
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path tools | Out-Null
+          $mingwUrl = "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW_TAG/$env:LLVM_MINGW_ARCHIVE"
+          Invoke-WebRequest -Uri $mingwUrl -OutFile "tools/$env:LLVM_MINGW_ARCHIVE"
+          Expand-Archive -Path "tools/$env:LLVM_MINGW_ARCHIVE" -DestinationPath "tools" -Force
+          Remove-Item "tools/$env:LLVM_MINGW_ARCHIVE" -Force
+          $extracted = Get-ChildItem -Path "tools" -Directory -Filter "llvm-mingw-*" | Select-Object -First 1
+          if (Test-Path "tools/llvm-mingw") { Remove-Item "tools/llvm-mingw" -Recurse -Force }
+          Move-Item -Path $extracted.FullName -Destination "tools/llvm-mingw"
+
+          $wv2Url = "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$env:WEBVIEW2_VER"
+          Invoke-WebRequest -Uri $wv2Url -OutFile "tools/webview2.zip"
+          Expand-Archive -Path "tools/webview2.zip" -DestinationPath "tools/webview2" -Force
+          Remove-Item "tools/webview2.zip" -Force
+
+      - name: Debug compile sanity check (Core VFS & Archives with -O0 -g)
+        shell: pwsh
+        run: |
+          $root = (Get-Location).Path
+          $cc = Join-Path $root 'tools\llvm-mingw\bin\x86_64-w64-mingw32-clang++.exe'
+          New-Item -ItemType Directory -Force -Path build/debug_check | Out-Null
+          & $cc -shared -std=c++20 -O0 -g -Wall -Wextra -static-libgcc -static-libstdc++ '-Wl,-Bstatic' -lwinpthread '-Wl,-Bdynamic' `
+            "-I$root\core\vfs" "$root\core\vfs\x64_detour.cpp" "$root\core\vfs\vfs_core.cpp" `
+            -o "$root\build\debug_check\StratumVFS_x64_dbg.dll" -lkernel32 -lntdll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Recurse -Force build/debug_check
+
+      - name: Release build (all STRATUM x64 binaries & test probes)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\build.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Suite 1 — Core VFS (T1-T15: CoW, 8-thread race stress, NT-path fuzzer) + Disk Immutability + 300-Mod Benchmark
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\tests\Run-StratumTests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Suite 2 — Turbo Archive Compiler (BA2/BSA v105) + Win11 Dev Drive + Live hide_file= VFS + Zero-AV-Exclusion Audit
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\tests\Run-TurboAndStorageTests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Suite 3 — Native .wabbajack + Octodiff + CreateBSA + BYOF Compliance (T1-T10)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\tests\Run-WabbajackTests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Suite 4 — Zero-Copy MO2 & Vortex Migrator E2E (G1-G5)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\tests\Run-MigratorTests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package release archive & SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $files = @(
+            'build/StratumUI.exe',
+            'build/StratumRun.exe',
+            'build/StratumVFS_x64.dll',
+            'build/StratumPack.exe',
+            'build/WebView2Loader.dll'
+          )
+          $sums = foreach ($f in $files) {
+            $h = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLowerInvariant()
+            "$h  $(Split-Path -Leaf $f)"
+          }
+          $sums | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
+          Compress-Archive -Path ($files + @('dist/SHA256SUMS.txt')) -DestinationPath dist/stratum-unsigned-win64.zip -Force
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Upload build artifact
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: stratum-win64-binaries
+          path: |
+            dist/stratum-unsigned-win64.zip
+            dist/SHA256SUMS.txt
+
+      # Activated automatically once SignPath Foundation approves the open-source organization
+      # and repository secret SIGNPATH_API_TOKEN is configured:
+      - name: Submit SignPath.io Signing Request (Release Tags Only)
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNPATH_API_TOKEN != ''
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORG_ID }}
+          project-slug: stratum
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: stratum-win64-zip
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed

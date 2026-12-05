@@ -875,5 +875,10 @@
     "bodyStudio.subtitle":  "プリセットと衣装を選ぶだけ — STRATUMがBodySlideを自動実行し分離VFSレイヤーに出力します",
     "bodyStudio.tag.body":  "素体",
     "bodyStudio.title":  "💃 STRATUM Body Studio",
-    "bodyStudio.unsupported":  "BodySlideはCreation / Gamebryoエンジン作品（Fallout 4, Skyrim SE/LE/VR, Fallout 3/NV, Oblivion, Starfield）に対応しています。"
+    "bodyStudio.unsupported":  "BodySlideはCreation / Gamebryoエンジン作品（Fallout 4, Skyrim SE/LE/VR, Fallout 3/NV, Oblivion, Starfield）に対応しています。",
+    "engines.btn.addCopy":  "+ バージョン追加",
+    "engines.btn.copyProfile":  "プロファイル",
+    "engines.btn.createOnCopy":  "このゲームコピーでModパックを作成",
+    "engines.btn.removeCopy":  "リストからこのコピーを削除",
+    "engines.toast.copyAdded":  "✓ {{name}}（{{ver}}）を追加しました（他のコピーはそのまま）！"
 }

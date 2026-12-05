@@ -875,5 +875,10 @@
     "bodyStudio.subtitle":  "选择体型预设与服装 — STRATUM 自动调用 BodySlide 生成到独立 VFS 图层",
     "bodyStudio.tag.body":  "身体",
     "bodyStudio.title":  "💃 STRATUM Body Studio",
-    "bodyStudio.unsupported":  "BodySlide 仅支持 Creation / Gamebryo 引擎游戏（Fallout 4、Skyrim SE/LE/VR、Fallout 3/NV、Oblivion、Starfield）。"
+    "bodyStudio.unsupported":  "BodySlide 仅支持 Creation / Gamebryo 引擎游戏（Fallout 4、Skyrim SE/LE/VR、Fallout 3/NV、Oblivion、Starfield）。",
+    "engines.btn.addCopy":  "+ 添加版本",
+    "engines.btn.copyProfile":  "配置",
+    "engines.btn.createOnCopy":  "基于此游戏副本创建整合包",
+    "engines.btn.removeCopy":  "从列表中移除此副本",
+    "engines.toast.copyAdded":  "✓ 已添加 {{name}}（{{ver}}），其他副本不受影响！"
 }

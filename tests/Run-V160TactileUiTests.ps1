@@ -34,8 +34,8 @@ foreach ($wf in $webFiles) {
 }
 Assert-T160 ($forbiddenHits.Count -eq 0) "T1b: Zero external Unsplash/GoogleFonts/foreign-Discord URLs in ui/web (hits=$($forbiddenHits.Count))"
 
-# T2: All 8 locales JSON validity + 100% key parity
-$langs = @('en', 'ru', 'de', 'es', 'fr', 'ja', 'pl', 'zh-CN')
+# T2: All 9 locales JSON validity + 100% key parity
+$langs = @('en', 'ru', 'de', 'es', 'fr', 'it', 'ja', 'pl', 'zh-CN')
 $locMaps = @{}
 $parseOk = $true
 foreach ($lg in $langs) {
@@ -47,13 +47,13 @@ foreach ($lg in $langs) {
         $parseOk = $false
     }
 }
-Assert-T160 $parseOk "T2a: All 8 locale JSON files parse cleanly"
+Assert-T160 $parseOk "T2a: All 9 locale JSON files parse cleanly"
 $baseCnt = if ($locMaps.ContainsKey('en')) { $locMaps['en'].Count } else { 0 }
 $allEqual = ($baseCnt -ge 830)
 foreach ($lg in $langs) {
     if (-not $locMaps.ContainsKey($lg) -or $locMaps[$lg].Count -ne $baseCnt) { $allEqual = $false }
 }
-Assert-T160 $allEqual "T2b: 100% key parity across all 8 locales (keys=$baseCnt each)"
+Assert-T160 $allEqual "T2b: 100% key parity across all 9 locales (keys=$baseCnt each)"
 
 # T3: Required v1.6.0 Tactile DOM IDs + 100% preserved v1.0-v1.5 legacy IDs
 $html = [IO.File]::ReadAllText("$root\ui\web\index.html", [Text.UTF8Encoding]::new($false))

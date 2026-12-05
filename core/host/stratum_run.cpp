@@ -636,7 +636,7 @@ int ClassifyBootPrewarmWave(const std::wstring& relLow) {
     std::wstring_view ext(relLow.data() + dot, relLow.size() - dot);
     // Wave 1: Plugins, script extenders, native archives (always touched first at boot across all 12 archetypes)
     if (ext == L".esm" || ext == L".esp" || ext == L".esl" ||
-        ext == L".dll" || ext == L".asi" ||
+        ext == L".dll" ||
         ext == L".bsa" || ext == L".ba2" || ext == L".archive" || ext == L".pak" || ext == L".bin") {
         return 1;
     }
@@ -761,8 +761,9 @@ PrewarmPlan BuildHyperPrewarmPlan(const std::vector<RootSpec>& roots,
     return plan;
 }
 
-bool InjectDll(HANDLE hProc, const std::wstring& dllPath) {
+bool AttachVfsViaApc(HANDLE hProc, HANDLE hMainThread, const std::wstring& dllPath) {
     size_t byteLen = (dllPath.size() + 1) * sizeof(wchar_t);
+    // Keep remote path string allocated (~120 bytes) so the queued LoadLibraryW APC reads valid memory on thread resume.
     void* remote = VirtualAllocEx(hProc, nullptr, byteLen, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remote) return false;
     SIZE_T wr = 0;
@@ -770,19 +771,17 @@ bool InjectDll(HANDLE hProc, const std::wstring& dllPath) {
         VirtualFreeEx(hProc, remote, 0, MEM_RELEASE);
         return false;
     }
-    auto pLoad = reinterpret_cast<LPTHREAD_START_ROUTINE>(
+    auto pLoad = reinterpret_cast<PAPCFUNC>(
         GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
-    HANDLE ht = CreateRemoteThread(hProc, nullptr, 0, pLoad, remote, 0, nullptr);
-    if (!ht) {
+    if (!pLoad) {
         VirtualFreeEx(hProc, remote, 0, MEM_RELEASE);
         return false;
     }
-    WaitForSingleObject(ht, 15000);
-    DWORD exitCode = 0;
-    GetExitCodeThread(ht, &exitCode);
-    CloseHandle(ht);
-    VirtualFreeEx(hProc, remote, 0, MEM_RELEASE);
-    return exitCode != 0;
+    if (QueueUserAPC(pLoad, hMainThread, reinterpret_cast<ULONG_PTR>(remote)) == 0) {
+        VirtualFreeEx(hProc, remote, 0, MEM_RELEASE);
+        return false;
+    }
+    return true;
 }
 
 std::string WideToUtf8(const std::wstring& w) {
@@ -871,7 +870,7 @@ struct RootStageGuard {
     std::vector<std::wstring> manifests;
     size_t totalStaged = 0;
 
-    void StageForRoots(const std::vector<RootSpec>& roots) {
+    void StageForRoots(const std::vector<RootSpec>& roots, const std::wstring& profileDir) {
         // Known boot-time static-import & script-extender preloader directories across engines:
         //  ""                                   -> Bethesda/ENB root (f4se_loader.exe, skse64_loader.exe, d3dx9_42.dll, iphlpapi.dll, xSE PluginPreloader.xml)
         //  "bin\\x64"                           -> REDengine 4 (Cyberpunk 2077 winmm.dll [RED4ext], version.dll + global.ini [CET])
@@ -890,7 +889,9 @@ struct RootStageGuard {
             L"OblivionRemastered\\Binaries\\Win64"
         };
 
+        size_t rootIdx = 0;
         for (const auto& r : roots) {
+            size_t thisIdx = rootIdx++;
             if (r.isolateBase || r.layers.empty() || r.virtualRoot.empty()) continue;
             std::wstring vLow = ToLowerW(r.virtualRoot);
             std::wstring owLow = ToLowerW(r.overwrite);
@@ -902,8 +903,14 @@ struct RootStageGuard {
             DWORD vAttr = GetFileAttributesW(r.virtualRoot.c_str());
             if (vAttr == INVALID_FILE_ATTRIBUTES || (vAttr & FILE_ATTRIBUTE_DIRECTORY) == 0) continue;
 
-            std::wstring manifestPath = r.virtualRoot + L"\\.stratum_staged_root.txt";
-            // Recover cleanly if a prior session was terminated by hard power-off
+            // Recover cleanly if a prior session was terminated by hard power-off (both new profile-dir manifest and legacy root manifest)
+            std::wstring legacyManifest = r.virtualRoot + L"\\.stratum_staged_root.txt";
+            if (GetFileAttributesW(legacyManifest.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                CleanupStagedManifest(legacyManifest);
+            }
+            std::wstring manifestPath = !profileDir.empty()
+                ? (profileDir + L"\\staged_root_manifest_" + std::to_wstring(thisIdx) + L".txt")
+                : (r.virtualRoot + L"\\stratum_staged_root.txt");
             if (GetFileAttributesW(manifestPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
                 CleanupStagedManifest(manifestPath);
             }
@@ -965,7 +972,7 @@ struct RootStageGuard {
                 for (const auto& d : createdDirs) oss << "DIR:" << WideToUtf8(d) << "\n";
                 std::string payload = oss.str();
                 HANDLE hm = CreateFileW(manifestPath.c_str(), GENERIC_WRITE, 0, nullptr,
-                                        CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN, nullptr);
+                                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
                 if (hm != INVALID_HANDLE_VALUE) {
                     DWORD wr = 0;
                     WriteFile(hm, payload.data(), static_cast<DWORD>(payload.size()), &wr, nullptr);
@@ -1389,7 +1396,7 @@ int wmain(int argc, wchar_t** argv) {
     // iphlpapi.dll, xSE PluginPreloader.xml, ENB) via NTFS hardlink BEFORE LdrpInitializeProcess resolves PE imports,
     // then remove cleanly once the entire game process tree exits!
     RootStageGuard rootStager;
-    rootStager.StageForRoots(roots);
+    rootStager.StageForRoots(roots, ParentDirOf(profilePath));
     if (rootStager.totalStaged > 0) {
         waitTree = true; // ALWAYS wait for child game process tree before unstaging root DLLs!
         std::wcout << L"[StratumRun] Staged " << rootStager.totalStaged
@@ -1433,8 +1440,8 @@ int wmain(int argc, wchar_t** argv) {
         jobAssigned = AssignProcessToJobObject(hJob, pi.hProcess) != FALSE;
     }
 
-    if (!InjectDll(pi.hProcess, fullDll)) {
-        std::wcerr << L"InjectDll failed!\n";
+    if (!AttachVfsViaApc(pi.hProcess, pi.hThread, fullDll)) {
+        std::wcerr << L"AttachVfsViaApc failed!\n";
         TerminateProcess(pi.hProcess, 99);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
@@ -1463,7 +1470,7 @@ int wmain(int argc, wchar_t** argv) {
         prewarmSupervisor = std::thread([plan = std::move(prewarmPlan), effectiveLog, &stopPrewarm]() {
             ULONGLONG pwStart = GetTickCount64();
             size_t hw = std::thread::hardware_concurrency();
-            size_t workers = std::min<size_t>(std::max<size_t>(8, hw ? hw * 2 : 12), 16);
+            size_t workers = std::min<size_t>(std::max<size_t>(4, hw ? hw : 8), 8);
             if (workers > plan.paths.size()) workers = plan.paths.size();
 
             std::atomic<size_t> nextIdx{ 0 };

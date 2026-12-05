@@ -97,13 +97,14 @@ try {
     if (Test-Path $sb) { Remove-Item $sb -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-# 3. Windows Defender scan on STRATUM-Setup.exe
+# 3. Windows Defender scan on STRATUM-Setup.exe (strict -DisableRemediation + "found no threats" check!)
 if (-not $SkipDefender) {
     $mpCmd = 'C:\Program Files\Windows Defender\MpCmdRun.exe'
     if (Test-Path $mpCmd) {
-        Write-Host "=== Windows Defender Scan on $setupExe ===" -ForegroundColor Yellow
-        & $mpCmd -Scan -ScanType 3 -File $setupExe
-        if ($LASTEXITCODE -ne 0) { throw "Windows Defender flagged $setupExe (exit=$LASTEXITCODE)" }
+        Write-Host "=== Windows Defender Scan on $setupExe (-DisableRemediation) ===" -ForegroundColor Yellow
+        $defOut = (& $mpCmd -Scan -ScanType 3 -File $setupExe -DisableRemediation 2>&1 | Out-String)
+        Write-Host $defOut.Trim()
+        if ($LASTEXITCODE -ne 0 -or $defOut -notmatch 'found no threats') { throw "Windows Defender flagged $setupExe (exit=$LASTEXITCODE)" }
         Write-Host "[PASS] Windows Defender: 0 threats on STRATUM-Setup-${verRaw}-x64.exe!" -ForegroundColor Green
     }
 }

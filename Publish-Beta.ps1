@@ -9,7 +9,8 @@ $ProgressPreference = 'SilentlyContinue'
 $root    = $PSScriptRoot
 $verFile = Join-Path $root 'VERSION.txt'
 $secFile = Join-Path $root 'stratum.deploy.secret.json'
-$chgFile = Join-Path $root 'CHANGELOG.md'
+$chgFile     = Join-Path $root 'CHANGELOG.md'
+$chgI18nFile = Join-Path $root 'CHANGELOG_I18N.json'
 
 if (!(Test-Path $verFile)) { throw "Missing VERSION.txt" }
 if (!(Test-Path $secFile)) { throw "Missing stratum.deploy.secret.json (create admin deploy secret first)" }
@@ -51,15 +52,17 @@ if ($leaks.Count -gt 0) {
 }
 Write-Host "[PASS] Zero secret files or browser session/cookie caches inside portable distribution." -ForegroundColor Green
 
-# 4. Windows Defender Gate
+# 4. Windows Defender Gate (strict -DisableRemediation + explicit "found no threats" check!)
 if (-not $SkipDefender) {
     $mpCmd = 'C:\Program Files\Windows Defender\MpCmdRun.exe'
     if (Test-Path $mpCmd) {
-        Write-Host "=== Windows Defender Scan on dist & ZIP ===" -ForegroundColor Yellow
-        & $mpCmd -Scan -ScanType 3 -File $distDir
-        if ($LASTEXITCODE -ne 0) { throw "Windows Defender flagged $distDir (exit=$LASTEXITCODE)" }
-        & $mpCmd -Scan -ScanType 3 -File $zipPath
-        if ($LASTEXITCODE -ne 0) { throw "Windows Defender flagged $zipPath (exit=$LASTEXITCODE)" }
+        Write-Host "=== Windows Defender Scan on dist & ZIP (-DisableRemediation) ===" -ForegroundColor Yellow
+        $out1 = (& $mpCmd -Scan -ScanType 3 -File $distDir -DisableRemediation 2>&1 | Out-String)
+        Write-Host $out1.Trim()
+        if ($LASTEXITCODE -ne 0 -or $out1 -notmatch 'found no threats') { throw "Windows Defender flagged $distDir (exit=$LASTEXITCODE)" }
+        $out2 = (& $mpCmd -Scan -ScanType 3 -File $zipPath -DisableRemediation 2>&1 | Out-String)
+        Write-Host $out2.Trim()
+        if ($LASTEXITCODE -ne 0 -or $out2 -notmatch 'found no threats') { throw "Windows Defender flagged $zipPath (exit=$LASTEXITCODE)" }
         Write-Host "[PASS] Windows Defender: 0 threats on directory and ZIP." -ForegroundColor Green
     } else {
         Write-Warning "MpCmdRun.exe not found; skipped Defender check."
@@ -71,7 +74,14 @@ $zipSha  = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $zipSize = (Get-Item $zipPath).Length
 $nowIso  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 
+$i18nMap = $null
+if (Test-Path $chgI18nFile) {
+    $i18nMap = [IO.File]::ReadAllText($chgI18nFile, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+}
+
 $changelogRu = "Обновление STRATUM v$version."
+$changelogEn = "STRATUM v$version ($Channel) update."
+$latestByLang = [ordered]@{ ru = $changelogRu; en = $changelogEn }
 $changelogEntries = @()
 if (Test-Path $chgFile) {
     $chgRaw = [IO.File]::ReadAllText($chgFile, [Text.UTF8Encoding]::new($false))
@@ -79,11 +89,34 @@ if (Test-Path $chgFile) {
     foreach ($m in $matches) {
         $vTag = $m.Groups[1].Value.Trim()
         $body = $m.Groups[2].Value.Trim()
-        $changelogEntries += @{ version = $vTag; notes = $body }
+        $byLang = [ordered]@{ ru = $body }
+        $enNote = ''
+        if ($null -ne $i18nMap -and $null -ne $i18nMap.PSObject.Properties[$vTag]) {
+            $locObj = $i18nMap.PSObject.Properties[$vTag].Value
+            foreach ($p in $locObj.PSObject.Properties) {
+                $val = [string]$p.Value
+                if ($val) {
+                    $byLang[$p.Name] = $val
+                    if ($p.Name -eq 'en') { $enNote = $val }
+                }
+            }
+        }
+        $entry = [ordered]@{
+            version     = $vTag
+            notes       = $body
+            notesByLang = $byLang
+        }
+        if ($enNote) { $entry['notesEn'] = $enNote }
+        $changelogEntries += $entry
         if ($vTag -eq $version) {
             $changelogRu = $body
+            if ($enNote) { $changelogEn = $enNote }
+            $latestByLang = $byLang
         }
     }
+}
+if ($latestByLang.Count -lt 8) {
+    Write-Warning "CHANGELOG_I18N.json has fewer than 8 languages for v$version (found $($latestByLang.Count)). Update CHANGELOG_I18N.json for full localization!"
 }
 
 # 4b. Build Clean-Room Setup Installer (.exe) + Defender Scan
@@ -135,8 +168,9 @@ $latestObj = [ordered]@{
     setupUrl       = $setupUrl
     setupSha256    = $setupSha
     setupSizeBytes = $setupSize
-    changelogRu    = $changelogRu
-    changelogEn    = "STRATUM v$version ($Channel) — Multi-Profile MO2 Migrator Pro: prioritizes bundled Stock Game / MO2-parent game copies over global Steam installs (protecting pinned 1.6.640 / 1.5.97 / 1.10.163 modpacks from mismatched author paths), highlights the active MO2 profile with automatic per-profile mod diffs and 1-click Import All Zero-Copy, preserves Cyrillic/UTF-8 display names, and auto-mounts MO2 Root Builder (root/) layers into Game Root staging."
+    changelogRu     = $changelogRu
+    changelogEn     = $changelogEn
+    changelogByLang = $latestByLang
 }
 
 $tmpDir = Join-Path $root 'cache\publish_tmp'

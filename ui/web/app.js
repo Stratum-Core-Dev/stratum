@@ -1670,7 +1670,7 @@
     const res = await api('/api/settings/reset', { method: 'POST' });
     if (res.settings) {
       state.settings = Object.assign(state.settings, res.settings);
-      await i18n.setLanguage(state.settings.language || 'ru');
+      await i18n.setLanguage(state.settings.language || 'en');
       syncSettingsUI();
       await loadProfiles();
       showToast(t('toast.settingsReset'));
@@ -4982,7 +4982,23 @@
       const createBtnHtml = g.detected
         ? `<button class="action-btn emerald small btn-eng-create">${t('engines.btn.createAuto')}</button>`
         : '';
-      const browseBtnHtml = `<button class="action-btn ghost small btn-eng-browse">${t('engines.btn.pickFolder')}</button>`;
+      const browseBtnHtml = `<button class="action-btn ghost small btn-eng-browse">${g.detected ? t('engines.btn.addCopy') : t('engines.btn.pickFolder')}</button>`;
+      const copies = Array.isArray(g.installations) ? g.installations : [];
+      const copiesHtml = copies.length > 1
+        ? `<div class="engine-copies">${copies.map((cp, ci) => `
+            <div class="engine-copy-row">
+              <div class="engine-copy-info">
+                <span class="engine-copy-ver">${cp.exeVersion ? 'v' + escHtml(cp.exeVersion) : escHtml(cp.storefront || 'PC')}</span>
+                <span class="engine-copy-path" title="${escHtml(cp.path)}">${escHtml(cp.path)}</span>
+              </div>
+              <div class="engine-copy-acts">
+                ${cp.profileCount > 0 ? `<span class="engine-copy-cnt">${cp.profileCount}</span>` : ''}
+                <button class="engine-copy-btn btn-copy-create" data-copy-idx="${ci}" title="${t('engines.btn.createOnCopy')}">+ ${t('engines.btn.copyProfile')}</button>
+                ${cp.removable ? `<button class="engine-copy-btn danger btn-copy-rem" data-copy-idx="${ci}" title="${t('engines.btn.removeCopy')}">✕</button>` : ''}
+              </div>
+            </div>
+          `).join('')}</div>`
+        : (g.detected && g.installDir ? `<div class="engine-path" title="${escHtml(g.installDir)}">${escHtml(g.installDir)}</div>` : '');
 
       const cardHasRealIcon = Boolean(engineIconCache.get(g.engineId));
       const cardVisualHtml = (g.detected || matchingProfs.length > 0)
@@ -5007,7 +5023,7 @@
           ${g.detected && g.storefront ? `<span class="engine-spec-pill">${g.storefront}</span>` : ''}
           ${matchingProfs.length ? `<span class="engine-spec-pill se-ok">${t('engines.btn.openProfile', { count: matchingProfs.length })}</span>` : ''}
         </div>
-        ${g.detected && g.installDir ? `<div class="engine-path" title="${g.installDir}">${g.installDir}</div>` : ''}
+        ${copiesHtml}
         <div class="engine-actions">
           ${openProfBtnHtml}
           ${createBtnHtml}
@@ -5032,6 +5048,27 @@
           createIsolatedEngineProfile(g.engineId, g.installDir, slug);
         };
       }
+      card.querySelectorAll('.btn-copy-create').forEach(btn => {
+        btn.onclick = () => {
+          const ci = Number(btn.dataset.copyIdx);
+          const cp = copies[ci];
+          if (!cp || !cp.path) return;
+          const slug = `${g.engineId}_${Date.now().toString().slice(-4)}`;
+          createIsolatedEngineProfile(g.engineId, cp.path, slug);
+        };
+      });
+      card.querySelectorAll('.btn-copy-rem').forEach(btn => {
+        btn.onclick = async () => {
+          const ci = Number(btn.dataset.copyIdx);
+          const cp = copies[ci];
+          if (!cp || !cp.path) return;
+          await api('/api/games/set-path', {
+            method: 'POST',
+            body: JSON.stringify({ engineId: g.engineId, gameDir: cp.path, mode: 'remove' })
+          }).catch(() => {});
+          await loadEngines(false);
+        };
+      });
       const browseBtn = card.querySelector('.btn-eng-browse');
       if (browseBtn) {
         browseBtn.onclick = async () => {
@@ -5043,13 +5080,10 @@
             if (!picked.ok || !picked.path) return;
             const res = await api('/api/games/set-path', {
               method: 'POST',
-              body: JSON.stringify({ engineId: g.engineId, gameDir: picked.path })
+              body: JSON.stringify({ engineId: g.engineId, gameDir: picked.path, addCopy: Boolean(g.detected) })
             });
             if (res.ok) {
-              showToast(L(
-                `✓ ${g.displayName} найдена (${res.exeVersion || 'OK'}) — путь сохранён!`,
-                `✓ ${g.displayName} linked (${res.exeVersion || 'OK'}) — path saved!`
-              ));
+              showToast(t('engines.toast.copyAdded', { name: g.displayName, ver: res.exeVersion || 'OK' }));
               await loadEngines(false);
               await refreshSettingsFromServer().catch(() => {});
             } else {
@@ -5972,15 +6006,15 @@
         });
         const ml = document.getElementById('nexusModPreviewList');
         const extSummaryParts = [];
-        if (r.bundleCount > 0) extSummaryParts.push(`📦 Встроено (bundle): ${r.bundleCount} — ставится автопилотом`);
-        if (r.directCount > 0) extSummaryParts.push(`⬇ Прямые ссылки: ${r.directCount} — можно скачать из STRATUM`);
-        if (r.browseCount > 0) extSummaryParts.push(`🔗 Внешние сайты (LoversLab/Discord и др.): ${r.browseCount} — список появится на Главной профиля`);
+        if (r.bundleCount > 0) extSummaryParts.push(L(`📦 Встроено (bundle): ${r.bundleCount} — ставится автопилотом`, `📦 Bundled: ${r.bundleCount} — installed automatically`));
+        if (r.directCount > 0) extSummaryParts.push(L(`⬇ Прямые ссылки: ${r.directCount} — можно скачать из STRATUM`, `⬇ Direct links: ${r.directCount} — 1-click download in STRATUM`));
+        if (r.browseCount > 0) extSummaryParts.push(L(`🔗 Внешние сайты (LoversLab/Discord и др.): ${r.browseCount} — список появится на Главной профиля`, `🔗 External sites: ${r.browseCount} — shown on profile Home`));
         const extBannerHtml = extSummaryParts.length
-          ? `<div class="nex-ext-note">🧩 <strong>Не-Nexus ресурсы:</strong> ${extSummaryParts.join(' • ')}</div>`
+          ? `<div class="nex-ext-note">🧩 <strong>${L('Не-Nexus ресурсы:', 'Non-Nexus sources:')}</strong> ${extSummaryParts.join(' • ')}</div>`
           : '';
         ml.innerHTML = extBannerHtml + (r.mods || []).slice(0, 60).map((m, i) =>
-          `<div>${i + 1}. ${escHtml(m.modName)} ${m.optional ? '<span style="color:#94a3b8">(опц.)</span>' : ''}</div>`
-        ).join('') + ((r.mods || []).length > 60 ? `<div style="color:#67e8f9">+ ещё ${r.mods.length - 60}...</div>` : '');
+          `<div>${i + 1}. ${escHtml(m.modName)} ${m.optional ? `<span style="color:#94a3b8">(${L('опц.', 'opt.')})</span>` : ''}</div>`
+        ).join('') + ((r.mods || []).length > 60 ? `<div style="color:#67e8f9">+ ${L('ещё', 'more')} ${r.mods.length - 60}...</div>` : '');
         document.getElementById('nexusPreviewBox').classList.remove('hidden');
       } catch (_) {
         showToast(t('nexus.toast.notFound'));
@@ -6005,6 +6039,17 @@
         clearInterval(nexusPollTimer);
         nexusPollTimer = null;
         await loadProfiles();
+        // Auto-select the newly installed collection profile so hitting LAUNCH runs the collection (never an old empty profile!)
+        if (lastInstalledNexusProfId) {
+          const existsInList = (state.allProfiles || state.profiles || []).some(p => p.id === lastInstalledNexusProfId);
+          if (existsInList) {
+            state.activeProfileId = lastInstalledNexusProfId;
+            saveLastProfile(lastInstalledNexusProfId);
+            renderProfileTabs();
+            syncGameRailActive();
+            await loadLayers(true);
+          }
+        }
       } else if (j.state === 'AUTH_REQUIRED' || j.state === 'PREMIUM_REQUIRED' || j.state === 'RATE_LIMITED' || j.state === 'ERROR' || j.state === 'CANCELLED') {
         renderRateLimitPill(j.rateLimits);
         if (j.state === 'AUTH_REQUIRED') meta.textContent = t('nexus.err.auth');
@@ -6175,7 +6220,7 @@
     const payload = {
       profileId: lastInstalledWjProfId || 'wabbajack',
       destDir: targetDir,
-      language: (typeof i18n !== 'undefined' && i18n.lang) ? i18n.lang : 'ru',
+      language: (typeof i18n !== 'undefined' && i18n.currentCode) ? i18n.currentCode : 'en',
       startIndex: Math.max(0, Math.min(startIndex, valid.length - 1)),
       items: valid.map(m => ({
         name: m.name || m.fileName || m.url,
@@ -6233,14 +6278,14 @@
 
       document.getElementById('wjPrevName').textContent = r.name || 'Wabbajack Modlist';
       document.getElementById('wjPrevGame').textContent = (r.engineId || 'SSE').toUpperCase();
-      const verTag = r.expectedGameVersion ? ` • Версия игры: ${r.expectedGameVersion}` : '';
+      const verTag = r.expectedGameVersion ? ` • ${L('Версия игры', 'Game version')}: ${r.expectedGameVersion}` : '';
       document.getElementById('wjPrevMeta').textContent =
-        `Автор: ${r.author || '—'} • v${r.version || '1.0'} • ${r.wabbajackGame || r.engineId}${verTag}`;
+        `${L('Автор', 'Author')}: ${r.author || '—'} • v${r.version || '1.0'} • ${r.wabbajackGame || r.engineId}${verTag}`;
       const d = r.directives || {};
-      const reusedTxt = r.localReused > 0 ? ` • Уже на диске: ${r.localReused}` : '';
-      const manTxt = r.manualArchives > 0 ? ` • Ручных: ${r.manualArchives}` : '';
+      const reusedTxt = r.localReused > 0 ? ` • ${L('Уже на диске', 'Local cache')}: ${r.localReused}` : '';
+      const manTxt = r.manualArchives > 0 ? ` • ${L('Ручных', 'Manual')}: ${r.manualArchives}` : '';
       document.getElementById('wjPrevStats').textContent =
-        `Архивов: ${r.archiveTotal} (Nexus: ${r.nexusArchives}, HTTP: ${r.httpArchives}, CDN: ${r.cdnArchives}, Game: ${r.gameFileArchives}${manTxt}${reusedTxt}) • Объём: ${formatBytes(r.totalDownloadBytes || 0)} • Директив: ${d.total || 0} (Octodiff-патчей: ${d.patchedFromArchive || 0}, Inline: ${(d.inlineFile || 0) + (d.remappedInlineFile || 0)})`;
+        `${L('Архивов', 'Archives')}: ${r.archiveTotal} (Nexus: ${r.nexusArchives}, HTTP: ${r.httpArchives}, CDN: ${r.cdnArchives}, Game: ${r.gameFileArchives}${manTxt}${reusedTxt}) • ${L('Объём', 'Size')}: ${formatBytes(r.totalDownloadBytes || 0)} • ${L('Директив', 'Directives')}: ${d.total || 0} (Octodiff: ${d.patchedFromArchive || 0}, Inline: ${(d.inlineFile || 0) + (d.remappedInlineFile || 0)})`;
 
       const browserQueue = getWjBrowserItems(lastWjManualItems);
       const doneManual = browserQueue.filter(x => x.downloaded).length;
@@ -6444,7 +6489,7 @@
   let transSearchQuery = '';
   let transLangTouched = false;
   let transPollTimer = null;
-  const SUPPORTED_TRANS_LANGS = ['ru', 'de', 'pl', 'fr', 'es', 'zh-CN', 'ja'];
+  const SUPPORTED_TRANS_LANGS = ['ru', 'de', 'pl', 'fr', 'es', 'it', 'zh-CN', 'ja'];
 
   function escHtml(str) {
     return String(str || '')
@@ -7267,7 +7312,10 @@
       : t('ota.verCurrent', { ver: info.currentVersion });
     document.getElementById('otaSizeBadge').textContent = info.sizeBytes ? formatBytes(info.sizeBytes) : '—';
     document.getElementById('otaShaBadge').textContent = info.sha256 ? `SHA-256: ${info.sha256.slice(0, 12)}...` : 'SHA-256 CNG';
-    document.getElementById('otaChangelogBox').textContent = (isRuUi() ? info.changelogRu : info.changelogEn) || info.changelogRu || info.changelogEn || t('ota.defaultChangelog');
+    const rawLang = (i18n && i18n.currentCode) ? String(i18n.currentCode) : 'en';
+    const shortLang = rawLang.split('-')[0].toLowerCase();
+    const localizedOtaNotes = info.changelogByLang && (info.changelogByLang[rawLang] || info.changelogByLang[shortLang]);
+    document.getElementById('otaChangelogBox').textContent = localizedOtaNotes || (isRuUi() ? info.changelogRu : info.changelogEn) || info.changelogRu || info.changelogEn || t('ota.defaultChangelog');
     document.getElementById('otaProgWrap').classList.add('hidden');
     const applyBtn = document.getElementById('otaApplyBtn');
     const laterBtn = document.getElementById('otaLaterBtn');
@@ -7351,6 +7399,9 @@
     updateSidebarLiveSummary();
     loadProfileStorage();
     loadEngineDoctor();
+    if (latestOtaInfo && document.getElementById('otaStage')?.classList.contains('open')) {
+      openOtaModal(latestOtaInfo);
+    }
   });
   syncTopUpdatePill();
 
@@ -8781,9 +8832,9 @@
           body: JSON.stringify({ profileId: state.activeProfileId })
         });
         if (r.ok) {
-          showToast('BodySlide запущен внутри StratumVFS со всеми активными модами!');
+          showToast(L('BodySlide запущен внутри StratumVFS со всеми активными модами!', 'BodySlide launched inside StratumVFS with all active mods!'));
         } else {
-          showToast('Body Studio: ' + (r.error || 'не удалось открыть BodySlide'));
+          showToast('Body Studio: ' + (r.error || L('не удалось открыть BodySlide', 'failed to launch BodySlide')));
         }
       } catch (e) {
         showToast('Body Studio: ' + e.message);
@@ -8799,7 +8850,7 @@
       if (cfgResp.system) state.systemInfo = cfgResp.system;
     } catch (_) {}
 
-    await i18n.init(state.settings.language || 'ru', TOKEN);
+    await i18n.init(state.settings.language || 'en', TOKEN);
     initTactileUi();
     wireBodyStudioModal();
     syncSettingsUI();

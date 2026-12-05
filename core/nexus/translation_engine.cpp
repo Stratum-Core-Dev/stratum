@@ -194,6 +194,7 @@ LangKeywords GetLangKeywords(const std::string& langCode) {
     if (lc == "pl")    return { "Polish",   { "polish", "polski", "polska", "pl", "translation", "spolszczenie", "tlumaczenie" } };
     if (lc == "fr")    return { "French",   { "french", "francais", "fran\xC3\xA7" "ais", "fr", "vf", "traduction", "translation" } };
     if (lc == "es")    return { "Spanish",  { "spanish", "espanol", "espa\xC3\xB1" "ol", "es", "esp", "traduccion", "traducci\xC3\xB3" "n", "translation" } };
+    if (lc == "it")    return { "Italian",  { "italian", "italiano", "ita", "it", "traduzione", "translation" } };
     if (lc == "zh-cn" || lc == "zh") return { "Chinese", { "chinese", "cn", "chs", "sc", "zh", "translation", "\xE6\xB1\x89\xE5\x8C\x96", "\xE4\xB8\xAD\xE6\x96\x87", "\xE7\xBF\xBB\xE8\xAF\x91" } };
     if (lc == "ja" || lc == "jp")    return { "Japanese", { "japanese", "jp", "jpn", "ja", "translation", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E" } };
     // Default: Russian ("ru")
@@ -286,6 +287,7 @@ std::string NormalizeModTitleForMatch(const std::string& raw, const LangKeywords
         "russian", "rus", "ru", "translation", "translate", "translated", "localization", "localisation",
         "german", "deutsch", "ger", "de", "polish", "polski", "pl", "spolszczenie",
         "french", "francais", "fr", "vf", "traduction", "spanish", "espanol", "es", "traduccion",
+        "italian", "italiano", "ita", "it", "traduzione",
         "chinese", "cn", "chs", "sc", "zh", "japanese", "jp", "jpn", "ja",
         "se", "ae", "og", "ng", "fo4", "fallout4", "sse", "skyrim", "fixed", "updated", "fix", "patch", "version", "ver"
     };

@@ -875,5 +875,10 @@
     "bodyStudio.subtitle":  "Выбери тело и одежду — STRATUM сам подгонит всё через BodySlide в изолированный VFS-слой",
     "bodyStudio.tag.body":  "ТЕЛО",
     "bodyStudio.title":  "💃 STRATUM Body Studio",
-    "bodyStudio.unsupported":  "BodySlide поддерживается на играх Creation / Gamebryo (Fallout 4, Skyrim SE/LE/VR, Fallout 3/NV, Oblivion, Starfield). Для текущего движка этот инструмент не требуется."
+    "bodyStudio.unsupported":  "BodySlide поддерживается на играх Creation / Gamebryo (Fallout 4, Skyrim SE/LE/VR, Fallout 3/NV, Oblivion, Starfield). Для текущего движка этот инструмент не требуется.",
+    "engines.btn.addCopy":  "+ Добавить версию",
+    "engines.btn.copyProfile":  "Сборка",
+    "engines.btn.createOnCopy":  "Создать сборку на этой копии игры",
+    "engines.btn.removeCopy":  "Убрать эту копию из списка",
+    "engines.toast.copyAdded":  "✓ {{name}} ({{ver}}) добавлена — остальные копии не тронуты!"
 }

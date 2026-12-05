@@ -54,12 +54,12 @@ if (Test-Path $nodeExe) {
 
 $locFiles = Get-ChildItem "$root\ui\web\locales" -Filter '*.json'
 $ruKeys = (Get-Content "$root\ui\web\locales\ru.json" -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties.Name | Sort-Object
-$parityOk = ($locFiles.Count -eq 8) -and ($ruKeys -contains 'bodyStudio.title') -and ($ruKeys -contains 'arch.ribbon.bodyStudio')
+$parityOk = ($locFiles.Count -ge 9) -and ($ruKeys -contains 'bodyStudio.title') -and ($ruKeys -contains 'arch.ribbon.bodyStudio')
 foreach ($lf in $locFiles) {
     $ks = (Get-Content $lf.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties.Name | Sort-Object
     if (Compare-Object $ruKeys $ks) { $parityOk = $false }
 }
-Assert-BS $parityOk "T1g: All 8 locales have 100% key parity including Body Studio keys ($($ruKeys.Count) keys)"
+Assert-BS $parityOk "T1g: All $($locFiles.Count) locales have 100% key parity including Body Studio keys ($($ruKeys.Count) keys)"
 
 # --- T2..T5: Live Backend E2E inside Isolated Temporary Workspace ---
 $tmpWs = Join-Path $env:TEMP ("stratum_v170_bs_e2e_" + [guid]::NewGuid().ToString('N').Substring(0, 8))

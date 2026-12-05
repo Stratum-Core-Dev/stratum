@@ -558,8 +558,8 @@ void PersistExternalResourcesJson(const std::wstring& manifestDir, const std::ve
 }
 
 struct StratumSettings {
-    // General & i18n
-    std::string language = "ru";
+    // General & i18n (auto-detected from Windows UI language in MakeDefaultSettings; English global fallback)
+    std::string language = "en";
     std::string defaultMode = "player";      // player | architect (simple player mode by default for new users!)
     std::string uiDensity = "standard";      // standard | compact
     std::string animations = "cinematic";    // cinematic | reduced
@@ -580,15 +580,50 @@ struct StratumSettings {
     bool packPreLaunchVerify = false;
     std::string profilesDir;                 // default: <wsRoot>\profiles
     std::string casCacheDir;                 // default: <wsRoot>\cas_cache
-    std::map<std::string, std::string> customGamePaths; // engineId -> gameDir containing main .exe
+    std::map<std::string, std::string> customGamePaths; // engineId -> primary gameDir containing main .exe
+    std::map<std::string, std::vector<std::string>> extraGamePaths; // engineId -> additional game copies (e.g. 1.5.97 + 1.6.640 + Steam)
 };
+
+void AddExtraGamePathUnique(StratumSettings& s, const std::string& engKey, const std::string& rawPath) {
+    std::string p = rawPath;
+    while (p.size() > 3 && (p.back() == '\\' || p.back() == '/')) p.pop_back();
+    if (engKey.empty() || p.empty()) return;
+    auto eqCI = [](const std::string& a, const std::string& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            char ca = (a[i] >= 'A' && a[i] <= 'Z') ? static_cast<char>(a[i] - 'A' + 'a') : a[i];
+            char cb = (b[i] >= 'A' && b[i] <= 'Z') ? static_cast<char>(b[i] - 'A' + 'a') : b[i];
+            if (ca != cb) return false;
+        }
+        return true;
+    };
+    auto& vec = s.extraGamePaths[engKey];
+    for (const auto& ex : vec) if (eqCI(ex, p)) return;
+    vec.push_back(p);
+}
 
 std::mutex g_settingsMu;
 StratumSettings g_settings;
 bool g_settingsLoaded = false;
 
+std::string DetectDefaultSystemUiLanguage() {
+    LANGID primary = PRIMARYLANGID(GetUserDefaultUILanguage());
+    switch (primary) {
+        case LANG_RUSSIAN:  return "ru";
+        case LANG_GERMAN:   return "de";
+        case LANG_POLISH:   return "pl";
+        case LANG_FRENCH:   return "fr";
+        case LANG_SPANISH:  return "es";
+        case LANG_ITALIAN:  return "it";
+        case LANG_CHINESE:  return "zh-CN";
+        case LANG_JAPANESE: return "ja";
+        default:            return "en";
+    }
+}
+
 StratumSettings MakeDefaultSettings(const std::wstring& wsRoot) {
     StratumSettings s;
+    s.language    = DetectDefaultSystemUiLanguage();
     s.profilesDir = WideToUtf8(wsRoot + L"\\profiles");
     s.casCacheDir = WideToUtf8(wsRoot + L"\\cas_cache");
     return s;
@@ -618,6 +653,14 @@ JsonValue SettingsToJson(const StratumSettings& s) {
         if (!k.empty() && !v.empty()) gp[k] = v;
     }
     o["customGamePaths"]     = std::move(gp);
+    JsonValue::Object egp;
+    for (const auto& [k, vec] : s.extraGamePaths) {
+        if (k.empty() || vec.empty()) continue;
+        JsonValue::Array arr;
+        for (const auto& vp : vec) if (!vp.empty()) arr.push_back(vp);
+        if (!arr.empty()) egp[k] = std::move(arr);
+    }
+    o["extraGamePaths"]      = std::move(egp);
     return o;
 }
 
@@ -662,6 +705,22 @@ void ApplyJsonToSettings(const JsonValue& j, StratumSettings& s) {
             while (pv.size() > 3 && (pv.back() == '\\' || pv.back() == '/')) pv.pop_back();
             if (pv.empty()) s.customGamePaths.erase(kl);
             else s.customGamePaths[kl] = pv;
+        }
+    }
+    if (auto* egp = j.get("extraGamePaths"); egp && egp->isObject()) {
+        for (const auto& [k, v] : egp->asObject()) {
+            std::string kl = k;
+            for (char& c : kl) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            if (!v.isArray()) continue;
+            for (const auto& item : v.asArray()) {
+                if (!item.isString()) continue;
+                std::string pv = item.asString();
+                size_t pa = 0, pb = pv.size();
+                while (pa < pb && (pv[pa] == ' ' || pv[pa] == '\t' || pv[pa] == '\r' || pv[pa] == '\n')) ++pa;
+                while (pb > pa && (pv[pb - 1] == ' ' || pv[pb - 1] == '\t' || pv[pb - 1] == '\r' || pv[pb - 1] == '\n')) --pb;
+                pv = pv.substr(pa, pb - pa);
+                AddExtraGamePathUnique(s, kl, pv);
+            }
         }
     }
 
@@ -734,7 +793,7 @@ JsonValue DiscoverLocales(const std::wstring& wsRoot) {
     };
     static const std::map<std::string, int> kPriorityOrder = {
         { "ru", 1 }, { "en", 2 }, { "de", 3 }, { "pl", 4 },
-        { "zh-CN", 5 }, { "ja", 6 }, { "fr", 7 }, { "es", 8 }
+        { "zh-CN", 5 }, { "ja", 6 }, { "fr", 7 }, { "es", 8 }, { "it", 9 }
     };
 
     std::vector<LocItem> items;
@@ -4730,7 +4789,10 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             bool inSteamLibrary = (gdLow.find(L"\\steamapps\\common\\") != std::wstring::npos) ||
                                   (gdLow.find(L"\\_wabbajackgameroot") != std::wstring::npos) ||
                                   (gdLow.find(L"\\stock game") != std::wstring::npos);
-            bool isRealSteam = (appId > 0) && !hasNoDvd && inSteamLibrary && hasFile(pi.gameDir + L"\\steam_api64.dll");
+            std::wstring exeDirForSteam = ParentDirW(effectiveExe);
+            bool hasSteamApi = hasFile(pi.gameDir + L"\\steam_api64.dll") ||
+                               (!exeDirForSteam.empty() && hasFile(exeDirForSteam + L"\\steam_api64.dll"));
+            bool isRealSteam = (appId > 0) && !hasNoDvd && inSteamLibrary && hasSteamApi;
             if (isRealSteam) {
                 steamAppIdFlag = L" --steam-appid " + std::to_wstring(appId);
                 std::wstring exeLow = ToLowerW(effectiveExe);
@@ -5380,6 +5442,8 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         std::string engineId = jb.get("engineId") ? TrimA(jb.get("engineId")->asString()) : "";
         std::string gameDir  = jb.get("gameDir")  ? TrimA(jb.get("gameDir")->asString())  : "";
         std::string updPid   = jb.get("updateProfileId") ? TrimA(jb.get("updateProfileId")->asString()) : "";
+        std::string mode     = jb.get("mode") ? TrimA(jb.get("mode")->asString()) : "";
+        bool addCopy         = (jb.get("addCopy") && jb.get("addCopy")->asBool()) || (mode == "add");
         while (gameDir.size() > 3 && (gameDir.back() == '\\' || gameDir.back() == '/')) gameDir.pop_back();
         if (engineId.empty() || gameDir.empty()) {
             SendHttpResponse(s, 400, "application/json", "{\"ok\":false,\"error\":\"missing_fields\"}");
@@ -5387,6 +5451,32 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             return;
         }
         auto adapter = stratum::engines::CreateAdapterById(engineId, workspaceRoot_);
+        std::string engKey = adapter->Id();
+        for (char& c : engKey) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+
+        if (mode == "remove") {
+            std::string targetLow = gameDir;
+            for (char& c : targetLow) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            {
+                std::lock_guard<std::mutex> lk(g_settingsMu);
+                if (!g_settingsLoaded) { g_settings = MakeDefaultSettings(workspaceRoot_); g_settingsLoaded = true; }
+                auto it = g_settings.extraGamePaths.find(engKey);
+                if (it != g_settings.extraGamePaths.end()) {
+                    auto& vec = it->second;
+                    vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const std::string& p) {
+                        std::string pl = p;
+                        for (char& c : pl) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                        return pl == targetLow;
+                    }), vec.end());
+                    if (vec.empty()) g_settings.extraGamePaths.erase(it);
+                }
+                PersistSettings(workspaceRoot_, g_settings);
+            }
+            SendHttpResponse(s, 200, "application/json", "{\"ok\":true,\"removed\":true}");
+            closesocket(s);
+            return;
+        }
+
         std::wstring gameDirW = Utf8ToWide(gameDir);
         std::wstring mainExe, prefLauncher;
         bool seFound = false;
@@ -5401,12 +5491,23 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             return;
         }
 
-        std::string engKey = adapter->Id();
-        for (char& c : engKey) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
         {
             std::lock_guard<std::mutex> lk(g_settingsMu);
             if (!g_settingsLoaded) { g_settings = MakeDefaultSettings(workspaceRoot_); g_settingsLoaded = true; }
-            g_settings.customGamePaths[engKey] = gameDir;
+            auto prevIt = g_settings.customGamePaths.find(engKey);
+            if (addCopy) {
+                if (prevIt == g_settings.customGamePaths.end() || prevIt->second.empty()) {
+                    g_settings.customGamePaths[engKey] = gameDir;
+                }
+                AddExtraGamePathUnique(g_settings, engKey, gameDir);
+            } else {
+                // Preserve any previously linked copy in extraGamePaths so nothing is ever lost!
+                if (prevIt != g_settings.customGamePaths.end() && !prevIt->second.empty()) {
+                    AddExtraGamePathUnique(g_settings, engKey, prevIt->second);
+                }
+                g_settings.customGamePaths[engKey] = gameDir;
+                AddExtraGamePathUnique(g_settings, engKey, gameDir);
+            }
             PersistSettings(workspaceRoot_, g_settings);
         }
 
@@ -5472,13 +5573,17 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             return;
         }
         InvalidateProfileScan(pi.id, /*clearDiskFileCache=*/true);
-        // Also remember this valid path for the engine so future profiles pick it up automatically!
+        // Record this copy in extraGamePaths without overwriting other copies or breaking other profiles!
         {
             std::string engKey = adapter->Id();
             for (char& c : engKey) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
             std::lock_guard<std::mutex> lk(g_settingsMu);
             if (!g_settingsLoaded) { g_settings = MakeDefaultSettings(workspaceRoot_); g_settingsLoaded = true; }
-            g_settings.customGamePaths[engKey] = gameDir;
+            if (g_settings.customGamePaths.find(engKey) == g_settings.customGamePaths.end() ||
+                g_settings.customGamePaths[engKey].empty()) {
+                g_settings.customGamePaths[engKey] = gameDir;
+            }
+            AddExtraGamePathUnique(g_settings, engKey, gameDir);
             PersistSettings(workspaceRoot_, g_settings);
         }
         JsonValue::Object resp;
@@ -5499,7 +5604,25 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         auto profs = DiscoverProfiles(workspaceRoot_);
 
         std::map<std::string, uint64_t> profCounts;
-        for (const auto& p : profs) profCounts[p.engineId]++;
+        std::map<std::string, std::map<std::string, uint64_t>> profDirCounts;
+        std::map<std::string, std::vector<std::string>> profDirsByEngine;
+        for (const auto& p : profs) {
+            profCounts[p.engineId]++;
+            if (!p.gameDir.empty()) {
+                std::string gd = WideToUtf8(p.gameDir);
+                while (gd.size() > 3 && (gd.back() == '\\' || gd.back() == '/')) gd.pop_back();
+                std::string gdl = gd;
+                for (char& c : gdl) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (profDirCounts[p.engineId][gdl] == 0) profDirsByEngine[p.engineId].push_back(gd);
+                profDirCounts[p.engineId][gdl]++;
+            }
+        }
+        std::map<std::string, std::vector<std::string>> savedExtras;
+        {
+            std::lock_guard<std::mutex> lk(g_settingsMu);
+            if (!g_settingsLoaded) { g_settings = MakeDefaultSettings(workspaceRoot_); g_settingsLoaded = true; }
+            savedExtras = g_settings.extraGamePaths;
+        }
 
         uint64_t flagshipCount = 0, catalogCount = 0, detectedCount = 0;
         JsonValue::Array arr;
@@ -5525,6 +5648,69 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             o["scriptExtenderName"]  = g.scriptExtenderName;
             o["isFlagship"]          = g.isFlagship;
             o["profileCount"]        = profCounts[g.engineId];
+
+            // Multi-copy installations list (auto-detected + saved extra copies + all copies used by profiles!)
+            JsonValue::Array instArr;
+            std::set<std::string> seenDirsLow;
+            auto toLowA = [](std::string x) {
+                while (x.size() > 3 && (x.back() == '\\' || x.back() == '/')) x.pop_back();
+                for (char& c : x) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                return x;
+            };
+            std::string engLow = toLowA(g.engineId);
+            std::set<std::string> extraSetLow;
+            if (auto eit = savedExtras.find(engLow); eit != savedExtras.end()) {
+                for (const auto& ep : eit->second) extraSetLow.insert(toLowA(ep));
+            }
+            if (g.detected && !g.installDir.empty()) {
+                std::string p0 = WideToUtf8(g.installDir);
+                while (p0.size() > 3 && (p0.back() == '\\' || p0.back() == '/')) p0.pop_back();
+                std::string p0Low = toLowA(p0);
+                if (seenDirsLow.insert(p0Low).second) {
+                    JsonValue::Object io;
+                    io["path"]                = p0;
+                    io["exeVersion"]          = g.exeVersion;
+                    io["storefront"]          = g.storefront;
+                    io["scriptExtenderFound"] = g.scriptExtenderFound;
+                    io["profileCount"]        = profDirCounts[g.engineId][p0Low];
+                    io["isPrimary"]           = true;
+                    io["removable"]           = false;
+                    instArr.push_back(std::move(io));
+                }
+            }
+            std::vector<std::string> candCopies;
+            if (auto eit = savedExtras.find(engLow); eit != savedExtras.end()) {
+                for (const auto& ep : eit->second) candCopies.push_back(ep);
+            }
+            if (auto pit = profDirsByEngine.find(g.engineId); pit != profDirsByEngine.end()) {
+                for (const auto& pp : pit->second) candCopies.push_back(pp);
+            }
+            if (!candCopies.empty()) {
+                auto adp = stratum::engines::CreateAdapterById(g.engineId, workspaceRoot_);
+                for (const auto& cpPath : candCopies) {
+                    std::string cpClean = cpPath;
+                    while (cpClean.size() > 3 && (cpClean.back() == '\\' || cpClean.back() == '/')) cpClean.pop_back();
+                    std::string cpLow = toLowA(cpClean);
+                    if (cpLow.empty() || !seenDirsLow.insert(cpLow).second) continue;
+                    std::wstring cpW = Utf8ToWide(cpClean);
+                    std::wstring mExe, pLnk;
+                    bool seF = false;
+                    if (!adp || !adp->ValidateInstallDir(cpW, mExe, pLnk, seF)) continue;
+                    std::string ver = stratum::engines::DetectSemanticGameVersion(adp->Id(), cpW, mExe);
+                    uint64_t pc = profDirCounts[g.engineId][cpLow];
+                    JsonValue::Object io;
+                    io["path"]                = cpClean;
+                    io["exeVersion"]          = ver;
+                    io["storefront"]          = (pc > 0) ? std::string("Modpack / Copy") : std::string("Custom Copy");
+                    io["scriptExtenderFound"] = seF;
+                    io["profileCount"]        = pc;
+                    io["isPrimary"]           = false;
+                    io["removable"]           = (extraSetLow.count(cpLow) > 0 && pc == 0);
+                    instArr.push_back(std::move(io));
+                }
+            }
+            o["installations"]       = std::move(instArr);
+
             JsonValue::Array cp;
             for (const auto& p : g.crashParsers) cp.push_back(p);
             o["crashParsers"]        = std::move(cp);
@@ -11715,6 +11901,7 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
         resp["signatureValid"]  = sigValid;
         resp["changelogRu"]     = mj.get("changelogRu") ? mj.get("changelogRu")->asString() : "";
         resp["changelogEn"]     = mj.get("changelogEn") ? mj.get("changelogEn")->asString() : "";
+        if (auto* cbl = mj.get("changelogByLang"); cbl && cbl->isObject()) resp["changelogByLang"] = *cbl;
         SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
         closesocket(s);
         return;

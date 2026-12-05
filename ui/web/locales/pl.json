@@ -875,5 +875,10 @@
     "bodyStudio.subtitle":  "Wybierz preset i stroje — STRATUM zbuduje wszystko przez BodySlide do izolowanej warstwy VFS",
     "bodyStudio.tag.body":  "CIAŁO",
     "bodyStudio.title":  "💃 STRATUM Body Studio",
-    "bodyStudio.unsupported":  "BodySlide obsługuje gry Creation / Gamebryo (Fallout 4, Skyrim SE/LE/VR, Fallout 3/NV, Oblivion, Starfield)."
+    "bodyStudio.unsupported":  "BodySlide obsługuje gry Creation / Gamebryo (Fallout 4, Skyrim SE/LE/VR, Fallout 3/NV, Oblivion, Starfield).",
+    "engines.btn.addCopy":  "+ Dodaj wersję",
+    "engines.btn.copyProfile":  "Profil",
+    "engines.btn.createOnCopy":  "Utwórz paczkę na tej kopii gry",
+    "engines.btn.removeCopy":  "Usuń tę kopię z listy",
+    "engines.toast.copyAdded":  "✓ Dodano {{name}} ({{ver}}) — pozostałe kopie nietknięte!"
 }

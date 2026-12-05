@@ -234,7 +234,7 @@ try {
             @{ name = "IvyBundledFix"; resourceType = "bundle"; resourceUrl = ""; instructions = "" },
             @{ name = "ivy-facegen-2048-v2.0"; resourceType = "direct"; resourceUrl = "https://example.invalid/facegen.7z"; instructions = "" },
             @{ name = "CompanionIvy6.1"; resourceType = "browse"; resourceUrl = "https://www.loverslab.com/files/file/11260-meet-companion-ivy/"; instructions = "" },
-            @{ name = "AAF_V1-8-1"; resourceType = "browse"; resourceUrl = "https://discord.com/invite/M3dNYeZNPk"; instructions = "" }
+            @{ name = "AAF_V1-8-1"; resourceType = "browse"; resourceUrl = "https://example.invalid/aaf-mod-page"; instructions = "" }
         )
     } | ConvertTo-Json -Depth 5
     [IO.File]::WriteAllText("$dirD\manifest\external_resources.json", $extMeta, [Text.UTF8Encoding]::new($false))

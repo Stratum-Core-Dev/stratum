@@ -875,5 +875,10 @@
     "bodyStudio.subtitle":  "Pick a body preset \u0026 outfits — STRATUM builds everything via BodySlide into an isolated VFS layer",
     "bodyStudio.tag.body":  "BODY",
     "bodyStudio.title":  "💃 STRATUM Body Studio",
-    "bodyStudio.unsupported":  "BodySlide is supported on Creation / Gamebryo titles (Fallout 4, Skyrim SE/LE/VR, Fallout 3/NV, Oblivion, Starfield). This engine does not require BodySlide."
+    "bodyStudio.unsupported":  "BodySlide is supported on Creation / Gamebryo titles (Fallout 4, Skyrim SE/LE/VR, Fallout 3/NV, Oblivion, Starfield). This engine does not require BodySlide.",
+    "engines.btn.addCopy":  "+ Add Version",
+    "engines.btn.copyProfile":  "Profile",
+    "engines.btn.createOnCopy":  "Create a new modpack on this game copy",
+    "engines.btn.removeCopy":  "Remove this copy from the list",
+    "engines.toast.copyAdded":  "✓ {{name}} ({{ver}}) added without overwriting other copies!"
 }
