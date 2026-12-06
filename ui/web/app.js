@@ -41,6 +41,10 @@
     fomodWizard: null,
     mode: 'architect',
     view: 'architect',
+    archSubTab: 'mods',     // mods | plugins
+    loadOrderData: null,
+    modPluginBadges: {},
+    pluginFilter: 'all',    // all | active | full | esl | off
     layerData: null,
     lastTelemetry: null,
     filterMode: 'all',      // all | conflicts | f4se
@@ -1694,6 +1698,8 @@
     syncSettingsUI();
     updateDynamicSummaryLabels();
     if (state.layerData) renderModTable();
+    if (state.loadOrderData) renderPluginTable();
+    updateArchSearchPlaceholder();
     if (state.lastTelemetry) applyTelemetryToDom(state.lastTelemetry);
     if (state.selectedModIdx !== null) openConflictDrawer(state.selectedModIdx);
     if (state.view === 'timemachine') loadSnapshots();
@@ -2787,7 +2793,15 @@
     state.lastTotalModsCount  = d.totalMods;
     if (typeof updateSidebarLiveSummary === 'function') updateSidebarLiveSummary();
 
-    document.getElementById('modSearch').setAttribute('placeholder', t('arch.searchPlaceholder', { count: d.totalMods }));
+    const searchEl = document.getElementById('modSearch');
+    if (searchEl) {
+      if (state.archSubTab === 'plugins') {
+        const pCnt = (state.loadOrderData && Array.isArray(state.loadOrderData.entries)) ? state.loadOrderData.entries.length : 0;
+        searchEl.setAttribute('placeholder', t('plugins.searchPlaceholder', { count: pCnt }));
+      } else {
+        searchEl.setAttribute('placeholder', t('arch.searchPlaceholder', { count: d.totalMods }));
+      }
+    }
     if (state.activeSlice) {
       document.getElementById('activeSliceLabel').textContent = t(`slice.${state.activeSlice}`);
     }
@@ -3641,6 +3655,7 @@
     state.layerData = d;
     updateDynamicSummaryLabels();
     renderModTable();
+    loadPluginOrder(forceRefresh);
     if (!opts.skipSidePanels) {
       loadPreflight();
       loadEngineDoctor();
@@ -3701,6 +3716,22 @@
       const modIdx = Number(row.dataset.modIndex);
       const m = modVScroll.byIndex.get(modIdx);
       if (!m) return;
+
+      const idChip = e.target.closest('.mod-id-chip');
+      if (idChip) {
+        e.stopPropagation();
+        if (e.shiftKey) {
+          state.pluginFilter = 'all';
+          document.querySelectorAll('.pl-filter-pill').forEach(b => b.classList.toggle('active', b.dataset.plFilter === 'all'));
+          switchArchSubTab('plugins');
+          const sEl = document.getElementById('modSearch');
+          if (sEl) { sEl.value = m.name; state.search = m.name; }
+          renderPluginTable();
+          return;
+        }
+        copyLoadIndexPrefix(idChip, idChip.dataset.copyPrefix || '', idChip.dataset.pluginName || m.name, idChip.dataset.slotKind || 'esp');
+        return;
+      }
 
       if (e.target.closest('.chk-box')) {
         e.stopPropagation();
@@ -3951,6 +3982,18 @@
       const forkBadge   = m.isFork ? `<span class="fork-tag">${escHtml(forkBadgeTxt)}</span>` : '';
       const orphanBadge = hasOrphan ? `<span class="orphan-tag" title="${escHtml(m.missingMasters.join(' | '))}">${escHtml(t('fork.orphan.badge'))} (${m.missingMasters.length})</span>` : '';
       const f4seBadge   = (m.strata || []).includes('f4se') ? `<span class="mod-tag">${escHtml(seLabel)}</span>` : '';
+      let idBadgeHtml   = '';
+      const badges = m.enabled ? (state.modPluginBadges && state.modPluginBadges[m.name]) : null;
+      if (Array.isArray(badges) && badges.length > 0) {
+        const first = badges[0];
+        const isEsl = first.slotKind === 'esl' || first.slotKind === 'esp_fe' || first.slotKind === 'esm_fe';
+        const isMed = first.slotKind === 'medium';
+        const chipCls = 'mod-id-chip' + (first.overflow ? ' ovf' : isEsl ? ' esl' : isMed ? ' med' : '');
+        const lbl = badges.length > 1 ? `${first.loadIndex} +${badges.length - 1}` : first.loadIndex;
+        const summaryList = badges.map(b => `${b.name} → ${b.loadIndex} (${b.consolePrefix})`).join(' | ');
+        const tip = t('plugins.tip.copyModChip', { prefix: first.consolePrefix, list: summaryList });
+        idBadgeHtml = `<button type="button" class="${chipCls}" data-copy-prefix="${escHtml(first.consolePrefix)}" data-plugin-name="${escHtml(first.name)}" data-slot-kind="${escHtml(first.slotKind)}" title="${escHtml(tip)}">${escHtml(lbl)}</button>`;
+      }
       const unlinkHtml  = m.isFork ? `<button class="row-act-btn unlink" title="${escHtml(tipUnlink)}">✕</button>` : '';
       const safeName    = escHtml(m.name);
 
@@ -3959,7 +4002,7 @@
           <div class="mod-name-cell">
             <span class="stratum-dot ${dotClassForMod(m)}"></span>
             <span class="mod-title" title="${safeName}">${safeName}</span>
-            ${forkBadge}${orphanBadge}${f4seBadge}
+            ${idBadgeHtml}${forkBadge}${orphanBadge}${f4seBadge}
           </div>
           <div class="prio-cell">
             <button class="move-btn" data-dir="-1" title="${escHtml(tipRaise)}">▲</button>
@@ -4165,10 +4208,419 @@
     state.search = e.target.value;
     clearTimeout(modSearchTimer);
     modSearchTimer = setTimeout(() => {
-      const listEl = document.getElementById('modList');
-      if (listEl) listEl.scrollTop = 0;
-      renderModTable();
+      if (state.archSubTab === 'plugins') {
+        const plEl = document.getElementById('pluginList');
+        if (plEl) plEl.scrollTop = 0;
+        renderPluginTable();
+      } else {
+        const listEl = document.getElementById('modList');
+        if (listEl) listEl.scrollTop = 0;
+        renderModTable();
+      }
     }, 110);
+  });
+
+  // ---- V1.7.7: PLUGINS / LOAD ORDER SUB-TAB & MO2-STYLE HEX MOD INDEX ----
+  function formatConsoleSample(prefix, slotKind) {
+    if (!prefix) return '';
+    if (slotKind === 'esl' || slotKind === 'esp_fe' || slotKind === 'esm_fe') return `${prefix}800`;
+    if (slotKind === 'medium') return `${prefix}0800`;
+    if (slotKind === 'module') return `#${prefix}`;
+    return `${prefix}000800`;
+  }
+
+  async function copyLoadIndexPrefix(el, prefix, pluginName, slotKind) {
+    if (!prefix) return;
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(prefix);
+        copied = true;
+      }
+    } catch (_) {}
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = prefix;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (_) {}
+    }
+    if (el) {
+      el.classList.add('copied');
+      setTimeout(() => el.classList.remove('copied'), 750);
+    }
+    const sample = formatConsoleSample(prefix, slotKind);
+    showToast(t('plugins.toast.copied', { prefix, name: pluginName || '', sample }));
+  }
+
+  function updateArchSearchPlaceholder() {
+    const searchEl = document.getElementById('modSearch');
+    if (!searchEl) return;
+    if (state.archSubTab === 'plugins') {
+      const pCnt = (state.loadOrderData && Array.isArray(state.loadOrderData.entries)) ? state.loadOrderData.entries.length : 0;
+      searchEl.setAttribute('placeholder', t('plugins.searchPlaceholder', { count: pCnt }));
+    } else if (state.layerData) {
+      searchEl.setAttribute('placeholder', t('arch.searchPlaceholder', { count: state.layerData.totalMods }));
+    }
+  }
+
+  function switchArchSubTab(which) {
+    const tab = (which === 'plugins') ? 'plugins' : 'mods';
+    state.archSubTab = tab;
+    document.querySelectorAll('#archSubtabs .cfg-subtab').forEach(btn => {
+      const active = btn.dataset.atab === tab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    const isPlugins = (tab === 'plugins');
+    const modsHead = document.getElementById('archModsTableHead');
+    const modsList = document.getElementById('modList');
+    const modsFlt  = document.getElementById('archModsFilterGroup');
+    const plPane   = document.getElementById('archPluginsPane');
+    const plFlt    = document.getElementById('archPluginsFilterGroup');
+    if (modsHead) modsHead.classList.toggle('hidden', isPlugins);
+    if (modsList) modsList.classList.toggle('hidden', isPlugins);
+    if (modsFlt)  modsFlt.classList.toggle('hidden', isPlugins);
+    if (plPane)   plPane.classList.toggle('hidden', !isPlugins);
+    if (plFlt)    plFlt.classList.toggle('hidden', !isPlugins);
+    updateArchSearchPlaceholder();
+    if (isPlugins) {
+      if (!state.loadOrderData || state.loadOrderData.profileId !== state.activeProfileId) {
+        loadPluginOrder(false);
+      } else {
+        renderPluginTable();
+      }
+    } else {
+      renderModTable();
+    }
+  }
+
+  let plReqSeq = 0;
+  async function loadPluginOrder(forceRefresh = false) {
+    const pid = state.activeProfileId;
+    if (!pid) return;
+    const seq = ++plReqSeq;
+    if (state.loadOrderData && state.loadOrderData.profileId !== pid) {
+      state.loadOrderData = null;
+      state.modPluginBadges = {};
+      const cntEl0 = document.getElementById('archPluginsTabCnt');
+      if (cntEl0) cntEl0.textContent = '0';
+      if (state.archSubTab === 'plugins') renderPluginTable();
+    }
+    try {
+      const url = `/api/load-order?profileId=${encodeURIComponent(pid)}&includeImplicit=1${forceRefresh ? '&refresh=1' : ''}`;
+      const r = await api(url);
+      if (seq !== plReqSeq || pid !== state.activeProfileId) return;
+      if (!r || !r.ok) return;
+      state.loadOrderData = r;
+      state.modPluginBadges = r.modPluginBadges || {};
+      const cntEl = document.getElementById('archPluginsTabCnt');
+      if (cntEl) cntEl.textContent = String(r.activeCount || 0);
+      const isCreationEsl = (r.indexScheme === 'creation_hex_esl' || r.indexScheme === 'creation_hex_starfield');
+      document.querySelectorAll('#archPluginsFilterGroup .pl-creation-only').forEach(btn => {
+        btn.classList.toggle('hidden', !isCreationEsl);
+      });
+      if (!isCreationEsl && (state.pluginFilter === 'full' || state.pluginFilter === 'esl')) {
+        state.pluginFilter = 'all';
+        document.querySelectorAll('.pl-filter-pill').forEach(b => b.classList.toggle('active', b.dataset.plFilter === 'all'));
+      }
+      if (state.archSubTab === 'plugins') {
+        updateArchSearchPlaceholder();
+        renderPluginTable();
+      } else if (state.layerData && modVScroll.mounted) {
+        paintModVirtualWindow(true);
+      }
+    } catch (_) {}
+  }
+
+  async function savePluginOrderFromEntries(entries) {
+    const toSave = entries
+      .filter(e => !e.isImplicit && (!e.unlisted || e.enabled))
+      .map(e => ({ name: e.name, enabled: !!e.enabled }));
+    const r = await api('/api/load-order', {
+      method: 'POST',
+      body: JSON.stringify({ profileId: state.activeProfileId, entries: toSave })
+    });
+    if (r && r.ok) {
+      await loadPluginOrder(false);
+      const act = (state.loadOrderData && state.loadOrderData.activeCount) || 0;
+      showToast(t('plugins.toast.saved', { count: act }));
+      loadEngineDoctor();
+    }
+  }
+
+  let plDelegatedBound = false;
+  let plDragName = '';
+  function bindPluginListDelegation() {
+    if (plDelegatedBound) return;
+    const listEl = document.getElementById('pluginList');
+    if (!listEl) return;
+    plDelegatedBound = true;
+
+    listEl.addEventListener('click', async (e) => {
+      const chip = e.target.closest('.pl-idx-chip');
+      if (chip) {
+        e.stopPropagation();
+        copyLoadIndexPrefix(chip, chip.dataset.copyPrefix || '', chip.dataset.pluginName || '', chip.dataset.slotKind || 'esp');
+        return;
+      }
+
+      const row = e.target.closest('.pl-row');
+      if (!row || !state.loadOrderData) return;
+      const pName = row.dataset.pluginName || '';
+      const entries = (state.loadOrderData.entries || []).slice();
+      const idx = entries.findIndex(x => x.name === pName);
+      if (idx < 0) return;
+      const entry = entries[idx];
+
+      if (e.target.closest('.pl-lock-btn')) {
+        e.stopPropagation();
+        if (entry.isImplicit) return;
+        const locked = entries.filter(x => !x.isImplicit && x.locked).map(x => x.name);
+        const low = entry.name.toLowerCase();
+        const exists = locked.some(x => x.toLowerCase() === low);
+        const nextLocked = exists ? locked.filter(x => x.toLowerCase() !== low) : locked.concat([entry.name]);
+        const r = await api('/api/load-order/locks', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: state.activeProfileId, locked: nextLocked })
+        });
+        if (r && r.ok) {
+          showToast(t(exists ? 'plugins.toast.unlocked' : 'plugins.toast.locked', { name: entry.name }));
+          await loadPluginOrder(false);
+        }
+        return;
+      }
+
+      if (e.target.closest('.pl-chk-box')) {
+        e.stopPropagation();
+        if (entry.isImplicit) return;
+        entries[idx] = Object.assign({}, entry, { enabled: !entry.enabled, unlisted: entry.unlisted && entry.enabled });
+        await savePluginOrderFromEntries(entries);
+        return;
+      }
+
+      const mv = e.target.closest('.pl-move-btn');
+      if (mv) {
+        e.stopPropagation();
+        if (entry.isImplicit || entry.unlisted) return;
+        const dir = Number(mv.dataset.dir);
+        const target = idx + dir;
+        if (target < 0 || target >= entries.length) return;
+        if (entries[target].isImplicit || entries[target].unlisted) return;
+        const moved = entries.splice(idx, 1)[0];
+        entries.splice(target, 0, moved);
+        await savePluginOrderFromEntries(entries);
+      }
+    });
+
+    const clearPlDrag = () => {
+      listEl.querySelectorAll('.pl-row.dragging, .pl-row.drag-over-top, .pl-row.drag-over-bottom')
+        .forEach(el => el.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom'));
+    };
+
+    listEl.addEventListener('dragstart', (e) => {
+      const row = e.target.closest('.pl-row[draggable="true"]');
+      if (!row) return;
+      plDragName = row.dataset.pluginName || '';
+      row.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', plDragName);
+      }
+    });
+    listEl.addEventListener('dragover', (e) => {
+      if (!plDragName) return;
+      const row = e.target.closest('.pl-row[draggable="true"]');
+      if (!row || row.dataset.pluginName === plDragName) return;
+      e.preventDefault();
+      clearPlDrag();
+      const dragRow = listEl.querySelector(`.pl-row[data-plugin-name="${CSS.escape(plDragName)}"]`);
+      if (dragRow) dragRow.classList.add('dragging');
+      const rect = row.getBoundingClientRect();
+      row.classList.add((e.clientY - rect.top) < rect.height / 2 ? 'drag-over-top' : 'drag-over-bottom');
+    });
+    listEl.addEventListener('drop', async (e) => {
+      if (!plDragName || !state.loadOrderData) return;
+      const row = e.target.closest('.pl-row[draggable="true"]');
+      const fromName = plDragName;
+      plDragName = '';
+      clearPlDrag();
+      if (!row || row.dataset.pluginName === fromName) return;
+      e.preventDefault();
+      const entries = (state.loadOrderData.entries || []).slice();
+      const fromIdx = entries.findIndex(x => x.name === fromName);
+      const toBase  = entries.findIndex(x => x.name === row.dataset.pluginName);
+      if (fromIdx < 0 || toBase < 0 || entries[fromIdx].isImplicit || entries[toBase].isImplicit || entries[toBase].unlisted) return;
+      const rect = row.getBoundingClientRect();
+      const after = (e.clientY - rect.top) >= rect.height / 2;
+      const item = entries.splice(fromIdx, 1)[0];
+      let insertAt = entries.findIndex(x => x.name === row.dataset.pluginName);
+      if (after) insertAt++;
+      entries.splice(Math.max(0, insertAt), 0, item);
+      await savePluginOrderFromEntries(entries);
+    });
+    listEl.addEventListener('dragend', () => {
+      plDragName = '';
+      clearPlDrag();
+    });
+  }
+
+  function renderPluginTable() {
+    bindPluginListDelegation();
+    const listEl = document.getElementById('pluginList');
+    const sumEl  = document.getElementById('archPluginsSummary');
+    if (!listEl) return;
+    const d = state.loadOrderData;
+    if (!d) {
+      listEl.innerHTML = `<div class="loading-state">${escHtml(t('plugins.loading'))}</div>`;
+      return;
+    }
+
+    const scheme = d.indexScheme || 'decimal';
+    const isCreation = scheme.startsWith('creation_hex');
+    const pills = [];
+    if (isCreation) {
+      const fullOver = d.fullLimit > 0 && d.fullCount > d.fullLimit;
+      const fullWarn = d.fullLimit > 0 && !fullOver && d.fullCount >= Math.max(1, d.fullLimit - 10);
+      const fCls = 'pl-sum-pill full' + (fullOver ? ' over' : fullWarn ? ' warn' : '');
+      pills.push(`<span class="${fCls}">${escHtml(t('plugins.sum.full'))}: ${d.fullCount}/${d.fullLimit}</span>`);
+      if (d.mediumLimit > 0) {
+        pills.push(`<span class="pl-sum-pill med">${escHtml(t('plugins.sum.medium'))}: ${d.mediumCount}/${d.mediumLimit}</span>`);
+      }
+      if (d.lightLimit > 0) {
+        pills.push(`<span class="pl-sum-pill esl">${escHtml(t('plugins.sum.esl'))}: ${d.lightCount}/${d.lightLimit}</span>`);
+      }
+      if (d.implicitCount > 0) {
+        pills.push(`<span class="pl-sum-pill core">${escHtml(t('plugins.sum.base'))}: ${d.implicitCount}</span>`);
+      }
+      if (d.unlistedCount > 0) {
+        pills.push(`<span class="pl-sum-pill new">${escHtml(t('plugins.sum.unlisted'))}: ${d.unlistedCount}</span>`);
+      }
+    } else {
+      pills.push(`<span class="pl-sum-pill full">${escHtml(t('plugins.sum.active'))}: ${d.activeCount}/${(d.entries || []).length}</span>`);
+    }
+    const hintTxt = isCreation ? t('plugins.hint.copy') : t('plugins.hint.decimal');
+    if (sumEl) {
+      sumEl.innerHTML = pills.join('')
+        + `<span class="pl-sum-hint">💡 ${escHtml(hintTxt)}</span>`
+        + `<button type="button" class="pl-refresh-btn" id="btnRefreshPlugins" title="${escHtml(t('plugins.tip.refresh'))}">↻</button>`;
+      const refBtn = document.getElementById('btnRefreshPlugins');
+      if (refBtn) refBtn.onclick = () => loadPluginOrder(true);
+    }
+
+    const q = (state.search || '').trim().toLowerCase();
+    const flt = state.pluginFilter || 'all';
+    const entries = d.entries || [];
+    const filtered = entries.filter(e => {
+      if (flt === 'active' && !e.enabled) return false;
+      if (flt === 'off' && e.enabled) return false;
+      if (flt === 'full' && (!e.enabled || e.isLight || e.isMedium)) return false;
+      if (flt === 'esl' && !e.isLight) return false;
+      if (q) {
+        const hitName = (e.name || '').toLowerCase().includes(q);
+        const hitMod  = (e.sourceMod || '').toLowerCase().includes(q);
+        const hitIdx  = (e.loadIndex || '').toLowerCase().includes(q) || (e.consolePrefix || '').toLowerCase().includes(q);
+        if (!hitName && !hitMod && !hitIdx) return false;
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="loading-state">${escHtml(t('plugins.empty'))}</div>`;
+      return;
+    }
+
+    const canReorder = !q && flt === 'all';
+    const flagLabelMap = {
+      esm: 'ESM',
+      esl: 'ESL',
+      esp_fe: 'ESP-FE',
+      esm_fe: 'ESM-FE',
+      medium: 'MED',
+      esp: 'ESP',
+      module: 'MOD'
+    };
+    const coreLabel = t('plugins.badge.core');
+    const missLabel = t('plugins.badge.missing');
+    const newLabel  = t('plugins.badge.new');
+    const tipCore   = t('plugins.tip.implicit');
+    const tipMiss   = t('plugins.tip.missing');
+    const tipNew    = t('plugins.tip.unlisted');
+    const tipOvf    = t('plugins.tip.overflow');
+    const tipLock   = t('plugins.tip.lock');
+    const tipUnlock = t('plugins.tip.unlock');
+
+    const rows = filtered.map(e => {
+      const movable = canReorder && !e.isImplicit && !e.unlisted;
+      const rCls = 'pl-row'
+        + (e.isImplicit ? ' is-implicit' : '')
+        + (e.enabled ? '' : ' disabled')
+        + (e.overflow ? ' is-overflow' : '');
+      const ordHtml = movable
+        ? `<button type="button" class="pl-move-btn" data-dir="-1" title="${escHtml(t('arch.tip.raise'))}">▲</button><span>${e.orderIndex}</span><button type="button" class="pl-move-btn" data-dir="1" title="${escHtml(t('arch.tip.lower'))}">▼</button>`
+        : `<span>${e.orderIndex}</span>`;
+      const lockBtn = e.isImplicit
+        ? ''
+        : `<button type="button" class="pl-lock-btn ${e.locked ? 'locked' : ''}" title="${escHtml(e.locked ? tipUnlock : tipLock)}">${e.locked ? '🔒' : '🔓'}</button>`;
+      const srcHtml = (e.sourceMod && e.sourceMod !== 'Base Game')
+        ? `<span class="pl-src-mod" title="${escHtml(e.sourceMod)}">${escHtml(e.sourceMod)}</span>`
+        : '';
+      const warnHtml = e.missingOnDisk ? `<span class="pl-warn-tag" title="${escHtml(tipMiss)}">${escHtml(missLabel)}</span>` : '';
+      const newHtml  = e.unlisted ? `<span class="pl-new-tag" title="${escHtml(tipNew)}">${escHtml(newLabel)}</span>` : '';
+
+      const sk = e.slotKind || 'esp';
+      const fLabel = flagLabelMap[sk] || 'ESP';
+      const typeHtml = e.isImplicit
+        ? `<span class="pl-flag-badge core" title="${escHtml(tipCore)}">${escHtml(coreLabel)}</span>`
+        : `<span class="pl-flag-badge ${escHtml(sk)}"${e.isAutoEsl ? ' title="Auto-ESL (Engine Doctor)"' : ''}>${escHtml(fLabel)}</span>`;
+
+      let idxHtml = '<span class="pl-idx-none">—</span>';
+      if (e.enabled && e.loadIndex) {
+        const isEsl = (sk === 'esl' || sk === 'esp_fe' || sk === 'esm_fe');
+        const isMed = (sk === 'medium');
+        const isDec = (sk === 'module');
+        const iCls = 'pl-idx-chip' + (e.overflow ? ' ovf' : isEsl ? ' esl' : isMed ? ' med' : isDec ? ' dec' : '');
+        const sample = formatConsoleSample(e.consolePrefix, sk);
+        const iTip = e.overflow
+          ? tipOvf
+          : t('plugins.tip.copyId', { id: e.loadIndex, prefix: e.consolePrefix, sample });
+        idxHtml = `<button type="button" class="${iCls}" data-copy-prefix="${escHtml(e.consolePrefix)}" data-plugin-name="${escHtml(e.name)}" data-slot-kind="${escHtml(sk)}" title="${escHtml(iTip)}">${escHtml(e.loadIndex)}</button>`;
+      }
+
+      const actHtml = e.isImplicit
+        ? `<span class="pl-core-dot" title="${escHtml(tipCore)}">✓</span>`
+        : `<div class="chk-box pl-chk-box ${e.enabled ? 'on' : ''}" title="${escHtml(t('arch.tip.toggle'))}">${e.enabled ? '✓' : ''}</div>`;
+
+      return `
+        <div class="${rCls}" data-plugin-name="${escHtml(e.name)}"${movable ? ' draggable="true"' : ''}>
+          <div class="pl-ord-cell">${ordHtml}</div>
+          <div class="pl-name-cell">
+            ${lockBtn}
+            <span class="pl-filename" title="${escHtml(e.name)}">${escHtml(e.name)}</span>
+            ${srcHtml}${newHtml}${warnHtml}
+          </div>
+          <div class="pl-type-cell">${typeHtml}</div>
+          <div class="pl-idx-cell">${idxHtml}</div>
+          <div class="pl-act-cell">${actHtml}</div>
+        </div>`;
+    });
+    listEl.innerHTML = rows.join('');
+  }
+
+  document.querySelectorAll('#archSubtabs .cfg-subtab').forEach(btn => {
+    btn.onclick = () => switchArchSubTab(btn.dataset.atab);
+  });
+  document.querySelectorAll('.pl-filter-pill').forEach(p => {
+    p.onclick = () => {
+      state.pluginFilter = p.dataset.plFilter || 'all';
+      document.querySelectorAll('.pl-filter-pill').forEach(x => x.classList.toggle('active', x === p));
+      renderPluginTable();
+    };
   });
   document.querySelectorAll('.filter-pill').forEach(p => {
     p.onclick = () => {
@@ -4186,6 +4638,7 @@
       document.getElementById('activeSliceLabel').textContent = t(`slice.${state.activeSlice}`);
       chip.classList.remove('hidden');
       if (state.view !== 'architect') switchView('architect');
+      if (state.archSubTab !== 'mods') switchArchSubTab('mods');
     } else {
       chip.classList.add('hidden');
     }

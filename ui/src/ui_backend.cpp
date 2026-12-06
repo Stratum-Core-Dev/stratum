@@ -47,6 +47,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -5809,23 +5810,397 @@ void StratumBackend::HandleClient(uintptr_t clientSock) {
             }
             auto adapter = stratum::engines::CreateAdapterById(pi.engineId, workspaceRoot_);
             std::wstring loPath = resolveLoPath(pi, *adapter);
-            auto entries = adapter->ParseLoadOrder(loPath);
+            std::string fmt = adapter->LoadOrderFormat();
+            auto rawEntries = adapter->ParseLoadOrder(loPath);
+            bool includeImplicit = (query["includeImplicit"] == "1" || query["includeImplicit"] == "true");
+            bool forceRefresh = (query["refresh"] == "1");
+            auto lockedSet = stratum::engines::LoadLockedItems(pi.profileDir);
+
+            std::string engLow = ToLowerAsciiStr(pi.engineId);
+            std::string indexScheme = "decimal";
+            bool supportsEsl = false;
+            bool supportsMed = false;
+            uint32_t fullLimit = 0;
+            uint32_t lightLimit = 0;
+            uint32_t mediumLimit = 0;
+            if (fmt == "bethesda_plugins_txt") {
+                if (engLow == "starfield") {
+                    indexScheme = "creation_hex_starfield";
+                    supportsEsl = true;
+                    supportsMed = true;
+                    fullLimit   = 253; // 00..FC (FD=Medium, FE=Light, FF=dynamic)
+                    mediumLimit = 256; // FD:00..FD:FF
+                    lightLimit  = 4096; // FE:000..FE:FFF
+                } else if (engLow == "skyrimse" || engLow == "skyrimvr" || engLow == "fallout4" || engLow == "fallout4vr") {
+                    indexScheme = "creation_hex_esl";
+                    supportsEsl = true;
+                    fullLimit   = 254; // 00..FD (FE=Light, FF=dynamic)
+                    lightLimit  = 4096; // FE:000..FE:FFF
+                } else {
+                    indexScheme = "creation_hex";
+                    fullLimit   = 255; // 00..FE (FF=dynamic)
+                }
+            }
 
             JsonValue::Array arr;
-            for (const auto& e : entries) {
-                JsonValue::Object o;
-                o["name"]       = e.name;
-                o["enabled"]    = e.enabled;
-                o["orderIndex"] = e.orderIndex;
-                arr.push_back(std::move(o));
+            JsonValue::Object modBadgesObj;
+            uint32_t fullCount = 0;
+            uint32_t lightCount = 0;
+            uint32_t mediumCount = 0;
+            uint32_t activeCount = 0;
+            uint32_t implicitCount = 0;
+            uint32_t unlistedCount = 0;
+
+            if (fmt == "bethesda_plugins_txt") {
+                struct PluginDiskMeta {
+                    std::string origName;
+                    std::wstring winPath;
+                    std::string sourceMod;
+                    bool inBaseGame = false;
+                    bool isAutoEslPatched = false;
+                };
+                std::unordered_map<std::string, PluginDiskMeta> diskMap;
+                auto indexDir = [&](const std::wstring& dir, const std::string& label, bool isBase, bool keepExistingOwner) {
+                    if (dir.empty()) return;
+                    WIN32_FIND_DATAW fd{};
+                    HANDLE h = FindFirstFileExW(ToLongPathW(dir + L"\\*").c_str(), FindExInfoBasic, &fd,
+                                                FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+                    if (h == INVALID_HANDLE_VALUE) return;
+                    do {
+                        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+                        std::string orig = WideToUtf8(fd.cFileName);
+                        std::string low = ToLowerAsciiStr(orig);
+                        if (!IsBethesdaPluginExt(low)) continue;
+                        auto& pm = diskMap[low];
+                        if (pm.origName.empty()) pm.origName = orig;
+                        pm.winPath = dir + L"\\" + fd.cFileName;
+                        if (isBase) pm.inBaseGame = true;
+                        if (!keepExistingOwner || pm.sourceMod.empty()) pm.sourceMod = label;
+                        if (label == "_StratumLightFlags") pm.isAutoEslPatched = true;
+                    } while (FindNextFileW(h, &fd));
+                    FindClose(h);
+                };
+
+                indexDir(pi.dataDir, "Base Game", true, false);
+                auto sc = GetOrScanProfile(pi, forceRefresh);
+                auto addScan = [&](const std::shared_ptr<const CachedProfileScan>& scanPtr) {
+                    if (!scanPtr) return;
+                    for (const auto& ent : scanPtr->vfsIndex.entries) {
+                        if (ent.modMetaIdx >= scanPtr->vfsIndex.mods.size()) continue;
+                        if (ent.relOrig.find('\\') != std::string::npos || ent.relOrig.find('/') != std::string::npos) continue;
+                        std::string low = ToLowerAsciiStr(ent.relOrig);
+                        if (!IsBethesdaPluginExt(low)) continue;
+                        const auto& mod = scanPtr->vfsIndex.mods[ent.modMetaIdx];
+                        if (mod.rootDir.empty()) continue;
+                        auto& pm = diskMap[low];
+                        pm.origName = ent.relOrig;
+                        pm.winPath  = mod.rootDir + L"\\" + Utf8ToWide(ent.relOrig);
+                        if (mod.modName == "_StratumLightFlags") {
+                            pm.isAutoEslPatched = true;
+                            if (pm.sourceMod.empty()) pm.sourceMod = mod.modName;
+                        } else {
+                            pm.sourceMod = mod.modName;
+                        }
+                    }
+                };
+                addScan(sc);
+                indexDir(pi.overwriteData, "Overwrite", false, true);
+                indexDir(pi.forkOverwriteData, "ForkOverwrite", false, true);
+                indexDir(pi.profileDir + L"\\mods_patches\\_StratumLightFlags", "_StratumLightFlags", false, true);
+
+                // Resolve ordered implicit hardcoded base masters + .ccc Creation Club plugins present in base Data
+                std::vector<std::string> implicitOrder;
+                std::unordered_set<std::string> implicitSeen;
+                auto tryAddImplicit = [&](const std::string& candidate) {
+                    std::string low = ToLowerAsciiStr(candidate);
+                    if (low.empty() || implicitSeen.count(low)) return;
+                    auto it = diskMap.find(low);
+                    if (it != diskMap.end() && it->second.inBaseGame) {
+                        implicitSeen.insert(low);
+                        implicitOrder.push_back(it->second.origName);
+                    }
+                };
+                std::wstring gameRoot = !pi.gameDir.empty() ? pi.gameDir : ParentDirW(pi.dataDir);
+                auto loadCcc = [&](const std::wstring& cccName) {
+                    if (gameRoot.empty()) return;
+                    std::string cccRaw;
+                    if (!ReadUtf8File(gameRoot + L"\\" + cccName, cccRaw)) return;
+                    std::istringstream iss(cccRaw);
+                    std::string ln;
+                    while (std::getline(iss, ln)) {
+                        while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ' || ln.back() == '\t')) ln.pop_back();
+                        size_t st = 0;
+                        while (st < ln.size() && (ln[st] == ' ' || ln[st] == '\t')) ++st;
+                        if (st >= ln.size() || ln[st] == '#') continue;
+                        tryAddImplicit(ln.substr(st));
+                    }
+                };
+                if (engLow == "skyrimse" || engLow == "skyrimvr") {
+                    for (const char* m : { "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm" }) tryAddImplicit(m);
+                    if (engLow == "skyrimvr") tryAddImplicit("SkyrimVR.esm");
+                    loadCcc(L"Skyrim.ccc");
+                } else if (engLow == "fallout4" || engLow == "fallout4vr") {
+                    for (const char* m : { "Fallout4.esm", "DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCworkshop02.esm", "DLCworkshop03.esm", "DLCNukaWorld.esm" }) tryAddImplicit(m);
+                    if (engLow == "fallout4vr") tryAddImplicit("Fallout4_VR.esm");
+                    loadCcc(L"Fallout4.ccc");
+                } else if (engLow == "starfield") {
+                    for (const char* m : { "Starfield.esm", "Constellation.esm", "OldMars.esm", "BlueprintShips-Starfield.esm", "SFBGS007.esm", "SFBGS008.esm", "SFBGS006.esm", "SFBGS003.esm", "SFBGS004.esm" }) tryAddImplicit(m);
+                    loadCcc(L"Starfield.ccc");
+                } else if (engLow == "skyrim" || engLow == "skyrimle") {
+                    tryAddImplicit("Skyrim.esm"); tryAddImplicit("Update.esm");
+                } else if (engLow == "falloutnv") {
+                    tryAddImplicit("FalloutNV.esm");
+                } else if (engLow == "fallout3") {
+                    tryAddImplicit("Fallout3.esm");
+                } else if (engLow == "oblivion" || engLow == "oblivionremastered") {
+                    tryAddImplicit("Oblivion.esm");
+                }
+
+                struct EnrichedSlot {
+                    std::string name;
+                    std::string low;
+                    bool enabled = false;
+                    bool isImplicit = false;
+                    bool unlisted = false;
+                    bool missingOnDisk = false;
+                    bool isMaster = false;
+                    bool isLight = false;
+                    bool isMedium = false;
+                    bool isAutoEsl = false;
+                    bool overflow = false;
+                    bool locked = false;
+                    int orderIndex = 0;
+                    std::string slotKind;
+                    std::string loadIndex;
+                    std::string consolePrefix;
+                    std::string sourceMod;
+                };
+
+                auto classify = [&](EnrichedSlot& sl) {
+                    uint32_t flags = 0;
+                    auto it = diskMap.find(sl.low);
+                    if (it != diskMap.end()) {
+                        sl.sourceMod = it->second.sourceMod;
+                        sl.isAutoEsl = it->second.isAutoEslPatched;
+                        ReadTes4HeaderFlags(it->second.winPath, flags);
+                    } else {
+                        sl.missingOnDisk = true;
+                    }
+                    sl.isMaster = sl.low.ends_with(".esm") || sl.low.ends_with(".esl") || ((flags & 0x0001u) != 0);
+                    sl.isLight  = supportsEsl && (sl.low.ends_with(".esl") || ((flags & 0x0200u) != 0));
+                    sl.isMedium = supportsMed && !sl.isLight && ((flags & 0x0400u) != 0);
+                    if (sl.isLight)       sl.slotKind = sl.low.ends_with(".esl") ? "esl" : (sl.isMaster ? "esm_fe" : "esp_fe");
+                    else if (sl.isMedium) sl.slotKind = "medium";
+                    else if (sl.isMaster) sl.slotKind = "esm";
+                    else                  sl.slotKind = "esp";
+                    sl.locked = sl.isImplicit || (lockedSet.count(sl.low) > 0);
+                };
+
+                // Build canonical slot list for accurate two-pass engine FormID assignment
+                std::vector<EnrichedSlot> implicitSlots;
+                implicitSlots.reserve(implicitOrder.size());
+                for (const auto& nm : implicitOrder) {
+                    EnrichedSlot sl;
+                    sl.name = nm;
+                    sl.low = ToLowerAsciiStr(nm);
+                    sl.enabled = true;
+                    sl.isImplicit = true;
+                    classify(sl);
+                    implicitSlots.push_back(std::move(sl));
+                }
+                implicitCount = static_cast<uint32_t>(implicitSlots.size());
+
+                std::vector<EnrichedSlot> userSlots;
+                userSlots.reserve(rawEntries.size());
+                std::unordered_set<std::string> listedLow;
+                for (const auto& e : rawEntries) {
+                    EnrichedSlot sl;
+                    sl.name = e.name;
+                    sl.low = ToLowerAsciiStr(e.name);
+                    sl.enabled = e.enabled;
+                    sl.orderIndex = e.orderIndex;
+                    sl.isImplicit = (implicitSeen.count(sl.low) > 0);
+                    if (sl.isImplicit) sl.enabled = true;
+                    classify(sl);
+                    listedLow.insert(sl.low);
+                    userSlots.push_back(std::move(sl));
+                }
+
+                // Assign exact Creation Engine FormID prefixes:
+                // Pass 1: implicit base/DLC/.ccc masters (exact base + .ccc order)
+                // Pass 2: enabled non-implicit master-flagged plugins (plugins.txt order)
+                // Pass 3: enabled non-implicit regular plugins (plugins.txt order)
+                std::unordered_map<std::string, std::tuple<std::string, std::string, bool>> assignedByLow;
+                auto assignOne = [&](EnrichedSlot& sl) {
+                    if (!sl.enabled || assignedByLow.count(sl.low)) return;
+                    char buf[24]{};
+                    char pfx[24]{};
+                    bool ovf = false;
+                    if (sl.isLight) {
+                        std::snprintf(buf, sizeof(buf), "FE:%03X", lightCount);
+                        std::snprintf(pfx, sizeof(pfx), "FE%03X", lightCount);
+                        ovf = (lightCount >= lightLimit);
+                        ++lightCount;
+                    } else if (sl.isMedium) {
+                        std::snprintf(buf, sizeof(buf), "FD:%02X", mediumCount);
+                        std::snprintf(pfx, sizeof(pfx), "FD%02X", mediumCount);
+                        ovf = (mediumCount >= mediumLimit);
+                        ++mediumCount;
+                    } else {
+                        std::snprintf(buf, sizeof(buf), "%02X", fullCount);
+                        std::snprintf(pfx, sizeof(pfx), "%02X", fullCount);
+                        ovf = (fullCount >= fullLimit);
+                        ++fullCount;
+                    }
+                    ++activeCount;
+                    sl.loadIndex = buf;
+                    sl.consolePrefix = pfx;
+                    sl.overflow = ovf;
+                    assignedByLow[sl.low] = std::make_tuple(sl.loadIndex, sl.consolePrefix, ovf);
+                };
+
+                for (auto& sl : implicitSlots) assignOne(sl);
+                for (auto& sl : userSlots) if (!sl.isImplicit && sl.enabled && sl.isMaster) assignOne(sl);
+                for (auto& sl : userSlots) if (!sl.isImplicit && sl.enabled && !sl.isMaster) assignOne(sl);
+                // Sync implicit masters if they were also explicitly listed in plugins.txt
+                for (auto& sl : userSlots) {
+                    if (sl.loadIndex.empty() && sl.enabled) {
+                        auto it = assignedByLow.find(sl.low);
+                        if (it != assignedByLow.end()) {
+                            sl.loadIndex     = std::get<0>(it->second);
+                            sl.consolePrefix = std::get<1>(it->second);
+                            sl.overflow      = std::get<2>(it->second);
+                        }
+                    }
+                }
+
+                // Collect mod -> active plugin badges (preserving load order)
+                std::map<std::string, JsonValue::Array> badgesByMod;
+                auto recordBadge = [&](const EnrichedSlot& sl) {
+                    if (!sl.enabled || sl.loadIndex.empty() || sl.sourceMod.empty()) return;
+                    if (sl.sourceMod == "Base Game" || sl.sourceMod == "Overwrite" ||
+                        sl.sourceMod == "ForkOverwrite" || sl.sourceMod == "_StratumLightFlags") return;
+                    JsonValue::Object bo;
+                    bo["name"]          = sl.name;
+                    bo["loadIndex"]     = sl.loadIndex;
+                    bo["consolePrefix"] = sl.consolePrefix;
+                    bo["slotKind"]      = sl.slotKind;
+                    bo["overflow"]      = sl.overflow;
+                    badgesByMod[sl.sourceMod].push_back(std::move(bo));
+                };
+
+                auto pushSlotJson = [&](const EnrichedSlot& sl, int displayIdx) {
+                    JsonValue::Object o;
+                    o["name"]          = sl.name;
+                    o["enabled"]       = sl.enabled;
+                    o["orderIndex"]    = displayIdx;
+                    o["loadIndex"]     = sl.loadIndex;
+                    o["consolePrefix"] = sl.consolePrefix;
+                    o["slotKind"]      = sl.slotKind;
+                    o["isMaster"]      = sl.isMaster;
+                    o["isLight"]       = sl.isLight;
+                    o["isMedium"]      = sl.isMedium;
+                    o["isAutoEsl"]     = sl.isAutoEsl;
+                    o["isImplicit"]    = sl.isImplicit;
+                    o["unlisted"]      = sl.unlisted;
+                    o["missingOnDisk"] = sl.missingOnDisk;
+                    o["overflow"]      = sl.overflow;
+                    o["locked"]        = sl.locked;
+                    o["sourceMod"]     = sl.sourceMod;
+                    arr.push_back(std::move(o));
+                };
+
+                if (includeImplicit) {
+                    int ord = 0;
+                    for (const auto& sl : implicitSlots) {
+                        recordBadge(sl);
+                        pushSlotJson(sl, ++ord);
+                    }
+                    std::unordered_set<std::string> emittedLow = implicitSeen;
+                    for (const auto& sl : userSlots) {
+                        if (sl.isImplicit || !emittedLow.insert(sl.low).second) continue;
+                        recordBadge(sl);
+                        pushSlotJson(sl, ++ord);
+                    }
+                    // Append unlisted plugins found in active VFS / overwrite / Data (sorted alphabetically)
+                    std::vector<EnrichedSlot> unlistedSlots;
+                    for (const auto& kv : diskMap) {
+                        if (emittedLow.count(kv.first)) continue;
+                        EnrichedSlot sl;
+                        sl.name = kv.second.origName;
+                        sl.low = kv.first;
+                        sl.enabled = false;
+                        sl.unlisted = true;
+                        classify(sl);
+                        unlistedSlots.push_back(std::move(sl));
+                    }
+                    std::sort(unlistedSlots.begin(), unlistedSlots.end(),
+                              [](const EnrichedSlot& a, const EnrichedSlot& b) { return a.low < b.low; });
+                    unlistedCount = static_cast<uint32_t>(unlistedSlots.size());
+                    for (const auto& sl : unlistedSlots) {
+                        pushSlotJson(sl, ++ord);
+                    }
+                } else {
+                    for (const auto& sl : userSlots) {
+                        recordBadge(sl);
+                        pushSlotJson(sl, sl.orderIndex);
+                    }
+                }
+                for (auto& kv : badgesByMod) {
+                    modBadgesObj[kv.first] = std::move(kv.second);
+                }
+            } else {
+                // Multi-Engine decimal load indices for Bannerlord / BG3 / REDengine / Unity / Paradox / etc.
+                uint32_t decIdx = 0;
+                for (const auto& e : rawEntries) {
+                    std::string li, pfx;
+                    if (e.enabled) {
+                        ++decIdx;
+                        ++activeCount;
+                        char buf[24]{};
+                        std::snprintf(buf, sizeof(buf), rawEntries.size() >= 100 ? "#%03u" : "#%02u", decIdx);
+                        li = buf;
+                        pfx = std::to_string(decIdx);
+                    }
+                    JsonValue::Object o;
+                    o["name"]          = e.name;
+                    o["enabled"]       = e.enabled;
+                    o["orderIndex"]    = e.orderIndex;
+                    o["loadIndex"]     = li;
+                    o["consolePrefix"] = pfx;
+                    o["slotKind"]      = "module";
+                    o["isMaster"]      = false;
+                    o["isLight"]       = false;
+                    o["isMedium"]      = false;
+                    o["isAutoEsl"]     = false;
+                    o["isImplicit"]    = false;
+                    o["unlisted"]      = false;
+                    o["missingOnDisk"] = false;
+                    o["overflow"]      = false;
+                    o["locked"]        = (lockedSet.count(ToLowerAsciiStr(e.name)) > 0);
+                    o["sourceMod"]     = "";
+                    arr.push_back(std::move(o));
+                }
             }
+
             JsonValue::Object resp;
-            resp["ok"]        = true;
-            resp["profileId"] = pi.id;
-            resp["engineId"]  = pi.engineId;
-            resp["format"]    = adapter->LoadOrderFormat();
-            resp["path"]      = WideToUtf8(loPath);
-            resp["entries"]   = std::move(arr);
+            resp["ok"]              = true;
+            resp["profileId"]       = pi.id;
+            resp["engineId"]        = pi.engineId;
+            resp["format"]          = fmt;
+            resp["indexScheme"]     = indexScheme;
+            resp["path"]            = WideToUtf8(loPath);
+            resp["fullCount"]       = static_cast<uint64_t>(fullCount);
+            resp["fullLimit"]       = static_cast<uint64_t>(fullLimit);
+            resp["lightCount"]      = static_cast<uint64_t>(lightCount);
+            resp["lightLimit"]      = static_cast<uint64_t>(lightLimit);
+            resp["mediumCount"]     = static_cast<uint64_t>(mediumCount);
+            resp["mediumLimit"]     = static_cast<uint64_t>(mediumLimit);
+            resp["activeCount"]     = static_cast<uint64_t>(activeCount);
+            resp["implicitCount"]   = static_cast<uint64_t>(implicitCount);
+            resp["unlistedCount"]   = static_cast<uint64_t>(unlistedCount);
+            resp["modPluginBadges"] = std::move(modBadgesObj);
+            resp["entries"]         = std::move(arr);
             SendHttpResponse(s, 200, "application/json", SerializeJson(resp, 0));
             closesocket(s);
             return;

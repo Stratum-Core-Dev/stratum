@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>STRATUM — Virtual Strata Engine</title>
   <link rel="icon" type="image/x-icon" href="/assets/stratum.ico" />
-  <link rel="stylesheet" href="/styles.css?v=175" />
+  <link rel="stylesheet" href="/styles.css?v=177" />
 </head>
 <body class="mat-carbon">
   <!-- Milled Basalt Titanium Outer Monolith Chassis -->
@@ -308,6 +308,10 @@
             <div class="panel-head">
               <div class="head-left">
                 <span class="panel-title" data-i18n="arch.title">VIRTUAL STRATA LAYER</span>
+                <div class="cfg-subtabs arch-subtabs" id="archSubtabs" role="tablist">
+                  <button class="cfg-subtab active" data-atab="mods" role="tab" aria-selected="true">◈ <span data-i18n="arch.tab.mods">Mods</span></button>
+                  <button class="cfg-subtab" data-atab="plugins" role="tab" aria-selected="false">⚡ <span data-i18n="arch.tab.plugins">Plugins</span> <span class="arch-tab-cnt" id="archPluginsTabCnt">0</span></button>
+                </div>
                 <span class="slice-chip hidden" id="activeSliceChip">
                   <span data-i18n="arch.slicePrefix">SLICE:</span> <strong id="activeSliceLabel">ALL</strong>
                   <button id="clearSliceBtn" data-i18n-title="arch.clearSlice" title="Clear Slice">✕</button>
@@ -315,10 +319,19 @@
               </div>
               <div class="head-controls">
                 <input type="text" class="search-input" id="modSearch" placeholder="Filter 335 mods..." />
-                <button class="filter-pill active" data-filter="all" data-i18n="arch.filter.all">ALL</button>
-                <button class="filter-pill filter-fork" data-filter="fork" data-i18n="arch.filter.fork">FORK</button>
-                <button class="filter-pill" data-filter="conflicts" data-i18n="arch.filter.conflicts">CONFLICTS</button>
-                <button class="filter-pill" data-filter="f4se" data-i18n="arch.filter.f4se">F4SE</button>
+                <div class="arch-filter-group" id="archModsFilterGroup">
+                  <button class="filter-pill active" data-filter="all" data-i18n="arch.filter.all">ALL</button>
+                  <button class="filter-pill filter-fork" data-filter="fork" data-i18n="arch.filter.fork">FORK</button>
+                  <button class="filter-pill" data-filter="conflicts" data-i18n="arch.filter.conflicts">CONFLICTS</button>
+                  <button class="filter-pill" data-filter="f4se" data-i18n="arch.filter.f4se">F4SE</button>
+                </div>
+                <div class="arch-filter-group hidden" id="archPluginsFilterGroup">
+                  <button class="pl-filter-pill active" data-pl-filter="all" data-i18n="plugins.filter.all">ALL</button>
+                  <button class="pl-filter-pill" data-pl-filter="active" data-i18n="plugins.filter.active">ACTIVE</button>
+                  <button class="pl-filter-pill pl-creation-only" data-pl-filter="full" data-i18n="plugins.filter.full">00–FD</button>
+                  <button class="pl-filter-pill pl-creation-only" data-pl-filter="esl" data-i18n="plugins.filter.esl">FE (ESL)</button>
+                  <button class="pl-filter-pill" data-pl-filter="off" data-i18n="plugins.filter.off">OFF</button>
+                </div>
                 <button class="clean-test-btn" id="btnCleanTestMode" data-i18n="fork.clean.btnOff" data-i18n-title="fork.clean.tip">🧪 Clean Test</button>
               </div>
             </div>
@@ -349,7 +362,7 @@
             <!-- Pre-Flight Engine Doctor Strip (Architect View) -->
             <div class="engine-doctor-bar compact hidden" id="archDoctorBar"></div>
 
-            <div class="table-header">
+            <div class="table-header" id="archModsTableHead">
               <div class="col-mod" data-i18n="arch.col.mod">MOD NAME</div>
               <div class="col-prio" data-i18n="arch.col.prio">PRIORITY</div>
               <div class="col-conf" data-i18n="arch.col.conflict">CONFLICT</div>
@@ -359,6 +372,21 @@
 
             <div class="mod-list" id="modList">
               <div class="loading-state" data-i18n="arch.scanning">Scanning virtual strata &amp; computing file conflicts...</div>
+            </div>
+
+            <!-- V1.7.7: LIVE PLUGINS / LOAD ORDER SUB-PANE WITH MO2-STYLE HEX MOD INDEX -->
+            <div class="arch-plugins-pane hidden" id="archPluginsPane">
+              <div class="pl-summary-bar" id="archPluginsSummary"></div>
+              <div class="pl-table-header">
+                <div class="pl-col-ord" data-i18n="plugins.col.order">#</div>
+                <div class="pl-col-name" data-i18n="plugins.col.name">PLUGIN / MODULE</div>
+                <div class="pl-col-type" data-i18n="plugins.col.type">FLAGS</div>
+                <div class="pl-col-idx" data-i18n="plugins.col.index">MOD INDEX</div>
+                <div class="pl-col-act" data-i18n="plugins.col.active">ACTIVE</div>
+              </div>
+              <div class="mod-list pl-list" id="pluginList">
+                <div class="loading-state" data-i18n="plugins.loading">Loading plugin order &amp; computing Mod Index...</div>
+              </div>
             </div>
 
             <!-- Slide-Up Conflict Inspector Drawer -->
@@ -2316,7 +2344,7 @@ StratumPack.exe     → compile | install --hardlink | verify --repair | diff | 
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="/i18n.js?v=175"></script>
-  <script src="/app.js?v=175"></script>
+  <script src="/i18n.js?v=177"></script>
+  <script src="/app.js?v=177"></script>
 </body>
 </html>

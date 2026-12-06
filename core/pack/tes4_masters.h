@@ -100,6 +100,22 @@ inline bool ExtractTes4Masters(const std::wstring& pluginPath, std::vector<std::
     return true;
 }
 
+// Ultra-fast 12-byte TES4 record header flag read (0x0001=ESM Master, 0x0200=ESL Light, 0x0400=Medium Master).
+inline bool ReadTes4HeaderFlags(const std::wstring& pluginPath, uint32_t& outFlags) {
+    outFlags = 0;
+    std::wstring lp = ToLongPathW(pluginPath);
+    HANDLE h = CreateFileW(lp.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    uint8_t hdr[12]{};
+    DWORD rd = 0;
+    bool ok = ReadFile(h, hdr, sizeof(hdr), &rd, nullptr) && rd == 12 && std::memcmp(hdr, "TES4", 4) == 0;
+    CloseHandle(h);
+    if (!ok) return false;
+    std::memcpy(&outFlags, hdr + 8, 4);
+    return true;
+}
+
 inline bool IsBethesdaPluginExt(const std::string& lowerPath) {
     return lowerPath.ends_with(".esp") || lowerPath.ends_with(".esm") || lowerPath.ends_with(".esl");
 }
