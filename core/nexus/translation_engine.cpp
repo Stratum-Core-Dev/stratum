@@ -190,11 +190,25 @@ struct LangKeywords {
 
 LangKeywords GetLangKeywords(const std::string& langCode) {
     std::string lc = ToLowerA(TrimA(langCode));
+    if (lc == "uk" || lc == "ua") return { "Ukrainian", { "ukrainian", "ukr", "ua", "uk", "translation", "\xD1\x83\xD0\xBA\xD1\x80", "\xD0\xBF\xD0\xB5\xD1\x80\xD0\xB5\xD0\xBA\xD0\xBB\xD0\xB0\xD0\xB4", "\xD0\xBB\xD0\xBE\xD0\xBA\xD0\xB0\xD0\xBB\xD1\x96\xD0\xB7" } };
+    if (lc == "be" || lc == "by") return { "Belarusian", { "belarusian", "belorussian", "bel", "by", "be", "translation", "\xD0\xB1\xD0\xB5\xD0\xBB\xD0\xB0\xD1\x80\xD1\x83\xD1\x81", "\xD0\xBF\xD0\xB5\xD1\x80\xD0\xB0\xD0\xBA\xD0\xBB\xD0\xB0\xD0\xB4" } };
+    if (lc == "ro" || lc == "ro-md" || lc == "md") return { "Romanian", { "romanian", "romana", "rom\xC3\xA2n\xC4\x83", "moldovan", "ro", "md", "traducere", "translation" } };
+    if (lc == "kk" || lc == "kz") return { "Kazakh", { "kazakh", "qazaq", "kaz", "kz", "kk", "translation", "\xD2\x9B\xD0\xB0\xD0\xB7\xD0\xB0\xD2\x9B", "\xD0\xB0\xD1\x83\xD0\xB4\xD0\xB0\xD1\x80\xD0\xBC\xD0\xB0" } };
+    if (lc == "uz")    return { "Uzbek", { "uzbek", "ozbek", "uzb", "uz", "tarjima", "translation" } };
+    if (lc == "pt-br" || lc == "br") return { "Portuguese (BR)", { "portuguese", "portugues", "portugu\xC3\xAAs", "brazilian", "pt-br", "ptbr", "br", "pt", "traducao", "tradu\xC3\xA7\xC3\xA3o", "translation" } };
+    if (lc == "pt" || lc == "pt-pt") return { "Portuguese", { "portuguese", "portugues", "portugu\xC3\xAAs", "pt-pt", "ptpt", "pt", "traducao", "tradu\xC3\xA7\xC3\xA3o", "translation" } };
     if (lc == "de")    return { "German",   { "german", "deutsch", "ger", "de", "translation", "ubersetz", "\xC3\xBC" "bersetz" } };
     if (lc == "pl")    return { "Polish",   { "polish", "polski", "polska", "pl", "translation", "spolszczenie", "tlumaczenie" } };
     if (lc == "fr")    return { "French",   { "french", "francais", "fran\xC3\xA7" "ais", "fr", "vf", "traduction", "translation" } };
     if (lc == "es")    return { "Spanish",  { "spanish", "espanol", "espa\xC3\xB1" "ol", "es", "esp", "traduccion", "traducci\xC3\xB3" "n", "translation" } };
     if (lc == "it")    return { "Italian",  { "italian", "italiano", "ita", "it", "traduzione", "translation" } };
+    if (lc == "cs" || lc == "cz") return { "Czech", { "czech", "cestina", "\xC4\x8D" "e\xC5\xA1tina", "cz", "cs", "preklad", "p\xC5\x99" "eklad", "translation" } };
+    if (lc == "bg")    return { "Bulgarian", { "bulgarian", "bg", "bgr", "translation", "\xD0\xB1\xD1\x8A\xD0\xBB\xD0\xB3\xD0\xB0\xD1\x80", "\xD0\xBF\xD1\x80\xD0\xB5\xD0\xB2\xD0\xBE\xD0\xB4" } };
+    if (lc == "tr")    return { "Turkish",  { "turkish", "turkce", "t\xC3\xBCrk\xC3\xA7" "e", "tr", "ceviri", "\xC3\xA7" "eviri", "yama", "translation" } };
+    if (lc == "az")    return { "Azerbaijani", { "azerbaijani", "azeri", "az", "tercume", "t\xC9\x99rc\xC3\xBCm\xC9\x99", "translation" } };
+    if (lc == "ka" || lc == "ge") return { "Georgian", { "georgian", "kartuli", "ka", "ge", "geo", "translation", "\xE1\x83\xA5\xE1\x83\x90\xE1\x83\xA0\xE1\x83\x97\xE1\x83\xA3\xE1\x83\x9A\xE1\x83\x98" } };
+    if (lc == "ko" || lc == "kr") return { "Korean", { "korean", "kor", "kr", "ko", "translation", "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4", "\xED\x95\x9C\xEA\xB8\x80", "\xEB\xB2\x88\xEC\x97\xAD" } };
+    if (lc == "zh-tw" || lc == "tw" || lc == "cht") return { "Traditional Chinese", { "chinese", "traditional", "cht", "tc", "tw", "hk", "zh-tw", "translation", "\xE7\xB9\x81\xE4\xB8\xAD", "\xE7\xB9\x81\xE9\xAB\x94", "\xE6\xBC\xA2\xE5\x8C\x96", "\xE4\xB8\xAD\xE6\x96\x87", "\xE7\xBF\xBB\xE8\xAD\xAF" } };
     if (lc == "zh-cn" || lc == "zh") return { "Chinese", { "chinese", "cn", "chs", "sc", "zh", "translation", "\xE6\xB1\x89\xE5\x8C\x96", "\xE4\xB8\xAD\xE6\x96\x87", "\xE7\xBF\xBB\xE8\xAF\x91" } };
     if (lc == "ja" || lc == "jp")    return { "Japanese", { "japanese", "jp", "jpn", "ja", "translation", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E" } };
     // Default: Russian ("ru")
@@ -285,10 +299,18 @@ std::string NormalizeModTitleForMatch(const std::string& raw, const LangKeywords
 
     static const std::unordered_set<std::string> kStopWords = {
         "russian", "rus", "ru", "translation", "translate", "translated", "localization", "localisation",
+        "ukrainian", "ukr", "ua", "uk", "belarusian", "bel", "by", "be",
+        "romanian", "romana", "moldovan", "ro", "md", "traducere",
+        "kazakh", "qazaq", "kaz", "kz", "kk", "uzbek", "ozbek", "uzb", "uz", "tarjima",
+        "portuguese", "portugues", "brazilian", "ptbr", "ptpt", "pt", "br", "traducao",
         "german", "deutsch", "ger", "de", "polish", "polski", "pl", "spolszczenie",
         "french", "francais", "fr", "vf", "traduction", "spanish", "espanol", "es", "traduccion",
         "italian", "italiano", "ita", "it", "traduzione",
-        "chinese", "cn", "chs", "sc", "zh", "japanese", "jp", "jpn", "ja",
+        "czech", "cestina", "cz", "cs", "preklad", "bulgarian", "bgr", "bg",
+        "turkish", "turkce", "tr", "ceviri", "yama", "azerbaijani", "azeri", "az", "tercume",
+        "georgian", "kartuli", "ka", "geo", "korean", "kor", "kr", "ko",
+        "chinese", "traditional", "cn", "chs", "cht", "sc", "tc", "tw", "hk", "zh",
+        "japanese", "jp", "jpn", "ja",
         "se", "ae", "og", "ng", "fo4", "fallout4", "sse", "skyrim", "fixed", "updated", "fix", "patch", "version", "ver"
     };
 

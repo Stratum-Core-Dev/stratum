@@ -608,17 +608,41 @@ StratumSettings g_settings;
 bool g_settingsLoaded = false;
 
 std::string DetectDefaultSystemUiLanguage() {
-    LANGID primary = PRIMARYLANGID(GetUserDefaultUILanguage());
+    LANGID langId  = GetUserDefaultUILanguage();
+    LANGID primary = PRIMARYLANGID(langId);
+    LANGID sub     = SUBLANGID(langId);
+    // Check BCP-47 locale name first for exact regional variants (e.g. ro-MD, pt-BR, zh-TW/HK/MO)
+    wchar_t locBuf[LOCALE_NAME_MAX_LENGTH]{};
+    if (GetUserDefaultLocaleName(locBuf, LOCALE_NAME_MAX_LENGTH) > 0) {
+        std::string ln = WideToUtf8(locBuf);
+        for (char& c : ln) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (ln.rfind("ro-md", 0) == 0) return "ro-MD";
+        if (ln.rfind("pt-br", 0) == 0) return "pt-BR";
+        if (ln.rfind("pt-pt", 0) == 0) return "pt";
+        if (ln.rfind("zh-tw", 0) == 0 || ln.rfind("zh-hk", 0) == 0 || ln.rfind("zh-mo", 0) == 0 || ln.rfind("zh-hant", 0) == 0) return "zh-TW";
+    }
     switch (primary) {
-        case LANG_RUSSIAN:  return "ru";
-        case LANG_GERMAN:   return "de";
-        case LANG_POLISH:   return "pl";
-        case LANG_FRENCH:   return "fr";
-        case LANG_SPANISH:  return "es";
-        case LANG_ITALIAN:  return "it";
-        case LANG_CHINESE:  return "zh-CN";
-        case LANG_JAPANESE: return "ja";
-        default:            return "en";
+        case LANG_RUSSIAN:    return "ru";
+        case 0x22: /* UK */   return "uk";
+        case 0x23: /* BE */   return "be";
+        case 0x18: /* RO */   return (sub == 0x02) ? "ro-MD" : "ro";
+        case 0x3F: /* KK */   return "kk";
+        case 0x43: /* UZ */   return "uz";
+        case 0x16: /* PT */   return (sub == 0x01) ? "pt-BR" : "pt";
+        case LANG_GERMAN:     return "de";
+        case LANG_POLISH:     return "pl";
+        case LANG_FRENCH:     return "fr";
+        case LANG_SPANISH:    return "es";
+        case LANG_ITALIAN:    return "it";
+        case 0x02: /* BG */   return "bg";
+        case 0x05: /* CS */   return "cs";
+        case 0x1F: /* TR */   return "tr";
+        case 0x2C: /* AZ */   return "az";
+        case 0x37: /* KA */   return "ka";
+        case 0x12: /* KO */   return "ko";
+        case LANG_JAPANESE:   return "ja";
+        case LANG_CHINESE:    return (sub == 0x01 || sub == 0x03 || sub == 0x05) ? "zh-TW" : "zh-CN";
+        default:              return "en";
     }
 }
 
@@ -793,8 +817,12 @@ JsonValue DiscoverLocales(const std::wstring& wsRoot) {
         std::string author;
     };
     static const std::map<std::string, int> kPriorityOrder = {
-        { "ru", 1 }, { "en", 2 }, { "de", 3 }, { "pl", 4 },
-        { "zh-CN", 5 }, { "ja", 6 }, { "fr", 7 }, { "es", 8 }, { "it", 9 }
+        { "en", 1 },    { "ru", 2 },    { "uk", 3 },    { "be", 4 },
+        { "ro", 5 },    { "ro-MD", 6 }, { "kk", 7 },    { "uz", 8 },
+        { "pt", 9 },    { "pt-BR", 10 },{ "de", 11 },   { "fr", 12 },
+        { "es", 13 },   { "it", 14 },   { "pl", 15 },   { "cs", 16 },
+        { "bg", 17 },   { "tr", 18 },   { "az", 19 },   { "ka", 20 },
+        { "zh-CN", 21 },{ "zh-TW", 22 },{ "ja", 23 },   { "ko", 24 }
     };
 
     std::vector<LocItem> items;
