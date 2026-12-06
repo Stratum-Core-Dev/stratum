@@ -494,7 +494,26 @@ body.game-running *, body.game-running *::before, body.game-running *::after {
 }
 .col-prio, .col-conf, .col-size, .col-act { text-align: center; }
 
-.mod-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px; }
+.mod-list {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 6px 8px;
+  overflow-anchor: none !important;
+  overscroll-behavior: contain;
+}
+.mod-vscroll-stage, .pl-vscroll-stage {
+  position: relative; width: 100%; overflow-anchor: none !important;
+}
+.mod-vscroll-rows, .pl-vscroll-rows {
+  position: absolute; top: 0; left: 0; right: 0;
+  display: flex; flex-direction: column;
+  will-change: transform;
+  overflow-anchor: none !important;
+}
+.mod-vscroll-rows > .mod-row,
+.mod-vscroll-rows > .zone-divider,
+.pl-vscroll-rows > .pl-row {
+  flex-shrink: 0;
+  overflow-anchor: none !important;
+}
 .mod-list::-webkit-scrollbar { width: 7px; }
 .mod-list::-webkit-scrollbar-track { background: rgba(8, 12, 19, 0.5); }
 .mod-list::-webkit-scrollbar-thumb { background: rgba(103, 232, 249, 0.25); border-radius: 4px; }
@@ -1282,7 +1301,7 @@ body.motion-reduced .monolith-shell.settings-open .workspace {
 
 .zone-divider {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 5px 10px; margin: 6px 0 5px; border-radius: 5px;
+  height: 24px; padding: 0 10px; margin: 2px 0 4px; border-radius: 5px;
   font-size: 9.5px; font-weight: 800; letter-spacing: 0.14em;
 }
 .zone-divider:first-child { margin-top: 2px; }
@@ -4905,30 +4924,70 @@ body.right-collapsed .right-col {
   color: #94a3b8;
 }
 
-/* ==================== V1.7.7: PLUGINS / LOAD ORDER SUB-TAB & MO2-STYLE MOD INDEX ==================== */
-.arch-subtabs { margin-left: 10px; }
+/* ==================== V1.7.7+: PLUGINS / LOAD ORDER SUB-TAB & MO2-STYLE MOD INDEX ==================== */
+#view-architect .panel-head {
+  flex-wrap: wrap; row-gap: 7px; column-gap: 10px;
+  padding: 9px 14px;
+}
+#view-architect .head-left {
+  display: flex; align-items: center; gap: 10px;
+  flex-wrap: wrap; min-width: 0;
+}
+#view-architect .panel-title {
+  white-space: nowrap; flex-shrink: 0;
+}
+#view-architect .head-controls {
+  display: flex; align-items: center; justify-content: flex-end;
+  flex-wrap: wrap; gap: 5px; flex: 1 1 340px; min-width: 0;
+}
+#view-architect .search-input {
+  width: 175px; min-width: 125px; max-width: 240px; flex: 1 1 140px;
+}
+#view-architect .filter-pill,
+#view-architect .clean-test-btn {
+  white-space: nowrap; flex-shrink: 0;
+}
+.arch-subtabs {
+  display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;
+  background: rgba(8, 13, 22, 0.78); padding: 3px; border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  white-space: nowrap;
+}
+.arch-subtab {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  border: none; background: transparent; color: var(--text-muted);
+  font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 5px;
+  cursor: pointer; transition: all 0.15s; white-space: nowrap; flex-shrink: 0;
+  line-height: 1.2;
+}
+.arch-subtab:hover { color: var(--text-main); background: rgba(148, 163, 184, 0.08); }
+.arch-subtab.active {
+  background: linear-gradient(90deg, rgba(34, 211, 238, 0.24), rgba(168, 85, 247, 0.18));
+  color: #ecfeff; box-shadow: inset 0 0 0 1px rgba(103, 232, 249, 0.48), 0 0 10px rgba(34, 211, 238, 0.16);
+}
 .arch-tab-cnt {
   display: inline-flex; align-items: center; justify-content: center;
-  min-width: 18px; height: 15px; padding: 0 5px; margin-left: 4px;
+  min-width: 18px; height: 15px; padding: 0 5px; margin-left: 2px;
   border-radius: 99px; font-size: 9.5px; font-weight: 800;
   font-variant-numeric: tabular-nums;
   background: rgba(34, 211, 238, 0.16); color: #67e8f9;
   border: 1px solid rgba(34, 211, 238, 0.32);
 }
-.cfg-subtab.active .arch-tab-cnt {
+.arch-subtab.active .arch-tab-cnt {
   background: rgba(34, 211, 238, 0.28); color: #ecfeff;
   border-color: rgba(103, 232, 249, 0.55);
 }
 .arch-filter-group {
-  display: inline-flex; align-items: center; gap: 5px;
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px;
 }
-.arch-filter-group.hidden { display: none; }
+.arch-filter-group.hidden { display: none !important; }
 
 .pl-filter-pill {
   padding: 4px 9px; border-radius: 99px; font-size: 10px; font-weight: 700;
   letter-spacing: 0.06em; cursor: pointer; transition: all 0.14s;
   border: 1px solid rgba(148, 163, 184, 0.2);
   background: rgba(10, 16, 26, 0.7); color: var(--text-dim);
+  white-space: nowrap; flex-shrink: 0;
 }
 .pl-filter-pill:hover {
   border-color: rgba(103, 232, 249, 0.45); color: #ecfeff;
@@ -4942,7 +5001,7 @@ body.right-collapsed .right-col {
 .arch-plugins-pane {
   display: flex; flex-direction: column; flex: 1; min-height: 0;
 }
-.arch-plugins-pane.hidden { display: none; }
+.arch-plugins-pane.hidden { display: none !important; }
 
 .pl-summary-bar {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;

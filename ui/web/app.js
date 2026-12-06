@@ -3911,7 +3911,8 @@
   }
 
   function findFirstIndexAtY(offsets, y) {
-    let lo = 0, hi = offsets.length - 1;
+    if (!offsets || offsets.length <= 1) return 0;
+    let lo = 0, hi = offsets.length - 2;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
       if (offsets[mid + 1] <= y) lo = mid + 1;
@@ -3924,13 +3925,12 @@
     const listEl = document.getElementById('modList');
     if (!listEl || !modVScroll.mounted || !modVScroll.items.length) return;
 
-    const topSp = listEl.querySelector('.mod-vscroll-top');
-    const bodyEl = listEl.querySelector('.mod-vscroll-rows');
-    const botSp = listEl.querySelector('.mod-vscroll-bot');
-    if (!topSp || !bodyEl || !botSp) return;
+    const stageEl = listEl.querySelector('.mod-vscroll-stage');
+    const bodyEl  = listEl.querySelector('.mod-vscroll-rows');
+    if (!stageEl || !bodyEl) return;
 
     const viewH = listEl.clientHeight || 640;
-    const scrollY = listEl.scrollTop;
+    const scrollY = Math.max(0, Math.min(listEl.scrollTop, Math.max(0, modVScroll.totalH - viewH)));
     const overscan = 16;
     const total = modVScroll.items.length;
 
@@ -3943,10 +3943,10 @@
     modVScroll.lastEnd = end;
 
     const topH = modVScroll.offsets[start] || 0;
-    const endY = modVScroll.offsets[end] ?? modVScroll.totalH;
-    const botH = Math.max(0, modVScroll.totalH - endY);
-    topSp.style.height = topH + 'px';
-    botSp.style.height = botH + 'px';
+    if (forceRepaint) {
+      stageEl.style.height = modVScroll.totalH + 'px';
+    }
+    bodyEl.style.transform = `translate3d(0, ${topH}px, 0)`;
 
     const tipRaise     = t('arch.tip.raise');
     const tipLower     = t('arch.tip.lower');
@@ -4155,10 +4155,12 @@
     modVScroll.totalH = y;
     modVScroll.byIndex = byIndex;
 
-    if (!modVScroll.mounted || !listEl.querySelector('.mod-vscroll-rows')) {
-      listEl.innerHTML = '<div class="mod-vscroll-top"></div><div class="mod-vscroll-rows"></div><div class="mod-vscroll-bot"></div>';
+    if (!modVScroll.mounted || !listEl.querySelector('.mod-vscroll-stage')) {
+      listEl.innerHTML = '<div class="mod-vscroll-stage"><div class="mod-vscroll-rows"></div></div>';
       modVScroll.mounted = true;
     }
+    modVScroll.lastStart = -1;
+    modVScroll.lastEnd = -1;
     paintModVirtualWindow(true);
   }
 
@@ -4272,7 +4274,7 @@
   function switchArchSubTab(which) {
     const tab = (which === 'plugins') ? 'plugins' : 'mods';
     state.archSubTab = tab;
-    document.querySelectorAll('#archSubtabs .cfg-subtab').forEach(btn => {
+    document.querySelectorAll('#archSubtabs .arch-subtab').forEach(btn => {
       const active = btn.dataset.atab === tab;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -4354,6 +4356,16 @@
     }
   }
 
+  const plVScroll = {
+    items: [],
+    canReorder: false,
+    rowH: 37,
+    totalH: 0,
+    mounted: false,
+    rafId: 0,
+    lastStart: -1,
+    lastEnd: -1
+  };
   let plDelegatedBound = false;
   let plDragName = '';
   function bindPluginListDelegation() {
@@ -4361,6 +4373,18 @@
     const listEl = document.getElementById('pluginList');
     if (!listEl) return;
     plDelegatedBound = true;
+
+    listEl.addEventListener('scroll', () => {
+      if (!plVScroll.mounted || plVScroll.rafId) return;
+      plVScroll.rafId = requestAnimationFrame(() => {
+        plVScroll.rafId = 0;
+        paintPluginVirtualWindow(false);
+      });
+    }, { passive: true });
+
+    window.addEventListener('resize', () => {
+      if (plVScroll.mounted && state.archSubTab === 'plugins') paintPluginVirtualWindow(true);
+    }, { passive: true });
 
     listEl.addEventListener('click', async (e) => {
       const chip = e.target.closest('.pl-idx-chip');
@@ -4477,6 +4501,9 @@
     if (!listEl) return;
     const d = state.loadOrderData;
     if (!d) {
+      plVScroll.items = [];
+      plVScroll.totalH = 0;
+      plVScroll.mounted = false;
       listEl.innerHTML = `<div class="loading-state">${escHtml(t('plugins.loading'))}</div>`;
       return;
     }
@@ -4531,11 +4558,50 @@
     });
 
     if (!filtered.length) {
+      plVScroll.items = [];
+      plVScroll.totalH = 0;
+      plVScroll.mounted = false;
       listEl.innerHTML = `<div class="loading-state">${escHtml(t('plugins.empty'))}</div>`;
       return;
     }
 
-    const canReorder = !q && flt === 'all';
+    const compact = document.body.classList.contains('density-compact');
+    plVScroll.items = filtered;
+    plVScroll.canReorder = !q && flt === 'all';
+    plVScroll.rowH = compact ? 30 : 37;
+    plVScroll.totalH = filtered.length * plVScroll.rowH;
+    plVScroll.lastStart = -1;
+    plVScroll.lastEnd = -1;
+    if (!plVScroll.mounted || !listEl.querySelector('.pl-vscroll-stage')) {
+      listEl.innerHTML = '<div class="pl-vscroll-stage"><div class="pl-vscroll-rows"></div></div>';
+      plVScroll.mounted = true;
+    }
+    paintPluginVirtualWindow(true);
+  }
+
+  function paintPluginVirtualWindow(forceRepaint) {
+    const listEl = document.getElementById('pluginList');
+    if (!listEl || !plVScroll.mounted || !plVScroll.items.length) return;
+    const stageEl = listEl.querySelector('.pl-vscroll-stage');
+    const bodyEl  = listEl.querySelector('.pl-vscroll-rows');
+    if (!stageEl || !bodyEl) return;
+
+    const rowH = plVScroll.rowH || 37;
+    const total = plVScroll.items.length;
+    const viewH = listEl.clientHeight || 640;
+    const scrollY = Math.max(0, Math.min(listEl.scrollTop, Math.max(0, plVScroll.totalH - viewH)));
+    const overscan = 16;
+
+    const start = Math.max(0, Math.floor(scrollY / rowH) - overscan);
+    const end   = Math.min(total, Math.ceil((scrollY + viewH) / rowH) + overscan);
+    if (!forceRepaint && start === plVScroll.lastStart && end === plVScroll.lastEnd) return;
+    plVScroll.lastStart = start;
+    plVScroll.lastEnd = end;
+
+    if (forceRepaint) stageEl.style.height = plVScroll.totalH + 'px';
+    bodyEl.style.transform = `translate3d(0, ${start * rowH}px, 0)`;
+
+    const canReorder = plVScroll.canReorder;
     const flagLabelMap = {
       esm: 'ESM',
       esl: 'ESL',
@@ -4554,15 +4620,20 @@
     const tipOvf    = t('plugins.tip.overflow');
     const tipLock   = t('plugins.tip.lock');
     const tipUnlock = t('plugins.tip.unlock');
+    const tipRaise  = t('arch.tip.raise');
+    const tipLower  = t('arch.tip.lower');
+    const tipToggle = t('arch.tip.toggle');
 
-    const rows = filtered.map(e => {
+    const rows = [];
+    for (let i = start; i < end; i++) {
+      const e = plVScroll.items[i];
       const movable = canReorder && !e.isImplicit && !e.unlisted;
       const rCls = 'pl-row'
         + (e.isImplicit ? ' is-implicit' : '')
         + (e.enabled ? '' : ' disabled')
         + (e.overflow ? ' is-overflow' : '');
       const ordHtml = movable
-        ? `<button type="button" class="pl-move-btn" data-dir="-1" title="${escHtml(t('arch.tip.raise'))}">▲</button><span>${e.orderIndex}</span><button type="button" class="pl-move-btn" data-dir="1" title="${escHtml(t('arch.tip.lower'))}">▼</button>`
+        ? `<button type="button" class="pl-move-btn" data-dir="-1" title="${escHtml(tipRaise)}">▲</button><span>${e.orderIndex}</span><button type="button" class="pl-move-btn" data-dir="1" title="${escHtml(tipLower)}">▼</button>`
         : `<span>${e.orderIndex}</span>`;
       const lockBtn = e.isImplicit
         ? ''
@@ -4594,9 +4665,9 @@
 
       const actHtml = e.isImplicit
         ? `<span class="pl-core-dot" title="${escHtml(tipCore)}">✓</span>`
-        : `<div class="chk-box pl-chk-box ${e.enabled ? 'on' : ''}" title="${escHtml(t('arch.tip.toggle'))}">${e.enabled ? '✓' : ''}</div>`;
+        : `<div class="chk-box pl-chk-box ${e.enabled ? 'on' : ''}" title="${escHtml(tipToggle)}">${e.enabled ? '✓' : ''}</div>`;
 
-      return `
+      rows.push(`
         <div class="${rCls}" data-plugin-name="${escHtml(e.name)}"${movable ? ' draggable="true"' : ''}>
           <div class="pl-ord-cell">${ordHtml}</div>
           <div class="pl-name-cell">
@@ -4607,18 +4678,20 @@
           <div class="pl-type-cell">${typeHtml}</div>
           <div class="pl-idx-cell">${idxHtml}</div>
           <div class="pl-act-cell">${actHtml}</div>
-        </div>`;
-    });
-    listEl.innerHTML = rows.join('');
+        </div>`);
+    }
+    bodyEl.innerHTML = rows.join('');
   }
 
-  document.querySelectorAll('#archSubtabs .cfg-subtab').forEach(btn => {
-    btn.onclick = () => switchArchSubTab(btn.dataset.atab);
+  document.querySelectorAll('#archSubtabs .arch-subtab').forEach(btn => {
+    btn.addEventListener('click', () => switchArchSubTab(btn.dataset.atab));
   });
   document.querySelectorAll('.pl-filter-pill').forEach(p => {
     p.onclick = () => {
       state.pluginFilter = p.dataset.plFilter || 'all';
       document.querySelectorAll('.pl-filter-pill').forEach(x => x.classList.toggle('active', x === p));
+      const plEl = document.getElementById('pluginList');
+      if (plEl) plEl.scrollTop = 0;
       renderPluginTable();
     };
   });
@@ -4626,6 +4699,8 @@
     p.onclick = () => {
       state.filterMode = p.dataset.filter;
       document.querySelectorAll('.filter-pill').forEach(x => x.classList.toggle('active', x === p));
+      const mEl = document.getElementById('modList');
+      if (mEl) mEl.scrollTop = 0;
       renderModTable();
     };
   });
@@ -5814,11 +5889,11 @@
   };
 
   // ---- MODULE #4: CONFIG OVERLAY DIFF EDITOR + SHARE CODES + FOMOD MEMORY ----
-  document.querySelectorAll('.cfg-subtab').forEach(btn => {
+  document.querySelectorAll('#view-configs .cfg-subtab').forEach(btn => {
     btn.onclick = () => {
       state.cfgSubTab = btn.dataset.ctab;
-      document.querySelectorAll('.cfg-subtab').forEach(b => b.classList.toggle('active', b === btn));
-      document.querySelectorAll('.cfg-pane').forEach(p => p.classList.toggle('active', p.id === `cpane-${state.cfgSubTab}`));
+      document.querySelectorAll('#view-configs .cfg-subtab').forEach(b => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('#view-configs .cfg-pane').forEach(p => p.classList.toggle('active', p.id === `cpane-${state.cfgSubTab}`));
       if (state.cfgSubTab === 'fomod') loadFomodMemory();
     };
   });
