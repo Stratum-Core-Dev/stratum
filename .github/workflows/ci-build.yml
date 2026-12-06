@@ -69,25 +69,25 @@ jobs:
           powershell -ExecutionPolicy Bypass -File .\build.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Run Suite 1 — Core VFS (T1-T15: CoW, 8-thread race stress, NT-path fuzzer) + Disk Immutability + 300-Mod Benchmark
+      - name: "Run Suite 1 - Core VFS (T1-T15: CoW, 8-thread race stress, NT-path fuzzer) + Disk Immutability + 300-Mod Benchmark"
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File .\tests\Run-StratumTests.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Run Suite 2 — Turbo Archive Compiler (BA2/BSA v105) + Win11 Dev Drive + Live hide_file= VFS + Zero-AV-Exclusion Audit
+      - name: "Run Suite 2 - Turbo Archive Compiler (BA2/BSA v105) + Win11 Dev Drive + Live hide_file= VFS + Zero-AV-Exclusion Audit"
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File .\tests\Run-TurboAndStorageTests.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Run Suite 3 — Native .wabbajack + Octodiff + CreateBSA + BYOF Compliance (T1-T10)
+      - name: "Run Suite 3 - Native .wabbajack + Octodiff + CreateBSA + BYOF Compliance (T1-T10)"
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File .\tests\Run-WabbajackTests.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Run Suite 4 — Zero-Copy MO2 & Vortex Migrator E2E (G1-G5)
+      - name: "Run Suite 4 - Zero-Copy MO2 & Vortex Migrator E2E (G1-G5)"
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File .\tests\Run-MigratorTests.ps1
