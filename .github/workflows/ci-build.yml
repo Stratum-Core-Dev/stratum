@@ -36,6 +36,7 @@ jobs:
         if: steps.cache-deps.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
+          $ProgressPreference = 'SilentlyContinue'
           New-Item -ItemType Directory -Force -Path tools | Out-Null
           $mingwUrl = "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW_TAG/$env:LLVM_MINGW_ARCHIVE"
           Invoke-WebRequest -Uri $mingwUrl -OutFile "tools/$env:LLVM_MINGW_ARCHIVE"
@@ -122,10 +123,18 @@ jobs:
 
       # Activated automatically once SignPath Foundation approves the open-source organization
       # and repository secret SIGNPATH_API_TOKEN is configured:
-      - name: Submit SignPath.io Signing Request (Release Tags Only)
-        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNPATH_API_TOKEN != ''
+      - name: Check SignPath signing configuration
+        id: check-signpath
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          $ready = [bool]($env:SIGNPATH_API_TOKEN -and $env:SIGNPATH_API_TOKEN.Trim().Length -gt 0)
+          Add-Content -Path $env:GITHUB_OUTPUT -Value ("enabled=" + $ready.ToString().ToLowerInvariant()) -Encoding ascii
+
+      - name: Submit SignPath.io Signing Request (Release Tags Only)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.check-signpath.outputs.enabled == 'true' && vars.SIGNPATH_ORG_ID != ''
         uses: signpath/github-action-submit-signing-request@v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
